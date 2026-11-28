@@ -1181,6 +1181,11 @@ pub enum JobResult {
     },
     /// A new mesh (remesh, merge, decimate); subdivision levels are dropped.
     Mesh(Mesh),
+    ProjectedDetail {
+        mesh: Mesh,
+        source: [u64; 3],
+        recolored: bool,
+    },
     /// A shaped Line Split, checked against the mesh that was cut.
     OutlineSplit {
         cut: Option<OutlineSplit>,
@@ -1414,6 +1419,8 @@ pub struct Editor {
     /// When dragging empty panel space scrolls it (Preferences > Pen & tablet).
     pub panel_drag_scroll: crate::settings::PanelDragScroll,
     pub decimate_percent: f32,
+    /// Opt in to color transfer for both Project Detail commands this session.
+    pub project_detail_color: bool,
     pub ui_scale: f32,
     /// The interface scale before it was last changed, until the
     /// Preferences window has been moved back to the same screen position.
@@ -1830,6 +1837,7 @@ impl Default for Editor {
             narrow_shelf: false,
             panel_drag_scroll: crate::settings::PanelDragScroll::Pen,
             decimate_percent: 25.0,
+            project_detail_color: false,
             ui_scale: 1.0,
             ui_scale_from: None,
             save_error: None,
@@ -9058,19 +9066,24 @@ impl Editor {
         });
     }
 
-    /// Project the active piece onto other pieces (RFC 0051 Phase 1).
+    /// Project the active piece onto other pieces (RFC 0051).
     ///
     /// When `source` is `None`, every other **visible** piece is a source
     /// (same default as the Scene Project brush). When `Some(id)`, only that
     /// piece is used, whether or not it is visible. Closest-point projection
-    /// via [`oxy_topo::SurfaceProjector`]; topology stays; subdivision levels
-    /// are dropped. Background job; one undo step.
+    /// via [`oxy_topo::SurfaceProjector`] respects the target mask and can
+    /// carry source paint. Subdivision levels are removed on a changed mesh.
     pub fn project_detail_onto(&mut self, source: Option<u64>) {
         if !self.need_piece() {
             return;
         }
         if self.job_blocks_active() {
             self.status = "Wait for the running operation to finish first".into();
+            return;
+        }
+        self.pointer_up();
+        if self.scene.active().mesh.mask.iter().all(|&mask| mask >= 1.0) {
+            self.status = "Project detail: the target is fully masked".into();
             return;
         }
         let active_id = self.scene.active().id;
@@ -9106,6 +9119,8 @@ impl Editor {
             }
         };
         let mut mesh = self.scene.active().mesh.clone();
+        let stamp = repair_source(&mesh);
+        let transfer_color = self.project_detail_color;
         let label = match source {
             Some(id) => {
                 let name = self.scene.get(id).map(|p| p.name.as_str()).unwrap_or("piece");
@@ -9115,8 +9130,11 @@ impl Editor {
         };
         self.start_job(label, Vec::new(), move || {
             let refs: Vec<&Mesh> = sources.iter().collect();
-            oxy_topo::SurfaceProjector::new(&refs).project(&mut mesh);
-            Ok(JobResult::Mesh(mesh))
+            let (moved, recolored) = oxy_topo::SurfaceProjector::new(&refs).project_detail(&mut mesh, transfer_color);
+            if !moved && !recolored {
+                return Err("No vertices changed".into());
+            }
+            Ok(JobResult::ProjectedDetail { mesh, source: stamp, recolored })
         });
     }
 
@@ -9891,13 +9909,22 @@ impl Editor {
                 doc.history.record_compound(job.label.clone(), steps);
                 format!("{}: {count} pieces added in {secs:.1} s", job.label)
             }
-            Ok(result @ (JobResult::Mesh(_) | JobResult::OutlineSplit { .. })) => {
+            Ok(result @ (JobResult::Mesh(_) | JobResult::OutlineSplit { .. } | JobResult::ProjectedDetail { .. })) => {
                 let doc = &mut self.documents[doc_idx];
                 let Some(target_index) = doc.scene.index_of(job.target) else {
                     return format!("{}: the piece was deleted meanwhile", job.label);
                 };
                 let mesh = match result {
                     JobResult::Mesh(mesh) => mesh,
+                    JobResult::ProjectedDetail { mesh, source, recolored } => {
+                        if repair_source(&doc.scene.pieces[target_index].mesh) != source {
+                            return "Project detail cancelled because the target changed".into();
+                        }
+                        if is_active && recolored {
+                            self.view.show_vertex_color = true;
+                        }
+                        mesh
+                    }
                     JobResult::OutlineSplit { cut, source } => {
                         let piece = &mut doc.scene.pieces[target_index];
                         if repair_source(&piece.mesh) != source {
@@ -12742,6 +12769,7 @@ mod tests {
         let mut e = editor();
         // High-detail sphere stays as the source; a smaller cube is the target.
         let source_id = e.scene.active().id;
+        e.scene.active_mut().mesh.color.fill(Vec3::X);
         e.add_piece(Piece::new("Cage", primitives::cube(2, 0.6)), "Add Cage");
         let cage_i = e.scene.pieces.iter().position(|p| p.name == "Cage").unwrap();
         e.scene.set_active(cage_i);
@@ -12755,6 +12783,7 @@ mod tests {
         for v in after {
             assert!((v.length() - 1.0).abs() < 0.08, "on the unit sphere: {}", v.length());
         }
+        assert!(!e.scene.active().mesh.is_painted(), "color transfer is off by default");
         e.undo();
         assert_eq!(e.scene.active().mesh.positions, before, "one undo step");
         // Hidden sources are skipped for Project detail; Project onto still works.
@@ -12762,11 +12791,38 @@ mod tests {
         e.project_detail();
         assert!(e.job.is_none());
         assert!(e.status.starts_with("Show another piece"), "{}", e.status);
+        e.project_detail_color = true;
+        e.view.show_vertex_color = false;
+        e.scene.active_mut().mesh.mask[0] = 1.0;
+        let before = e.scene.active().mesh.to_data();
         e.project_detail_onto(Some(source_id));
         wait_job(&mut e);
-        for v in &e.scene.active().mesh.positions {
+        let after = e.scene.active().mesh.to_data();
+        assert_eq!(after.positions[0], before.positions[0]);
+        assert_eq!(after.color[0], Vec3::ONE);
+        assert_eq!(after.mask, before.mask);
+        assert_eq!(after.triangles, before.triangles);
+        assert_eq!(after.groups, before.groups);
+        for v in &after.positions[1..] {
             assert!((v.length() - 1.0).abs() < 0.08, "{}", v.length());
         }
+        assert!(after.color[1..].iter().all(|v| v.distance(Vec3::X) < 1e-5));
+        assert!(e.view.show_vertex_color);
+        e.undo();
+        assert_eq!(e.scene.active().mesh.to_data().positions, before.positions);
+        assert!(!e.scene.active().mesh.is_painted());
+        e.redo();
+        assert_eq!(e.scene.active().mesh.to_data().color, after.color);
+
+        e.add_level();
+        wait_job(&mut e);
+        e.scene.active_mut().mesh.mask.fill(1.0);
+        let revision = e.history.revision();
+        e.project_detail_onto(Some(source_id));
+        assert!(e.job.is_none());
+        assert!(e.status.contains("fully masked"));
+        assert!(e.scene.active().multires.is_some());
+        assert_eq!(e.history.revision(), revision);
     }
 
     #[test]

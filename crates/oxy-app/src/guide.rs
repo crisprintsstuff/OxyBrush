@@ -354,7 +354,7 @@ A closed model is filled solid. A model with holes has them patched first, so it
 OxyRemesh in the Topology panel generates a quad-dominant mesh. It tests fitted charts with integer-aligned seams and falls back to other extraction paths if coverage or topology checks fail. A closed sculpt needs a closed result.\n\
 \n\
 Decimate reduces the triangle count to the Keep percentage while preserving the shape, for export or to lighten a heavy piece. These operations run in the background and can be undone.\n\n\
-**Project detail** (Mesh menu, Topology > Project detail, or the command palette) moves every vertex of the active piece onto the closest point of the other visible pieces, so a clean remesh or cage picks up a high-detail sculpt without changing its triangles. Mesh > Project onto… picks one source piece instead. Subdivision levels are removed; one undo step. For projecting under the brush only, use the Scene Project brush. Retopology's Subdivide and project still builds subdivision levels on a drawn quad mesh.",
+**Project detail** (Mesh menu or the command palette) projects the active piece onto the other visible pieces, so a clean remesh or cage picks up a high-detail sculpt without changing its triangles. Mesh > Project onto… picks one source piece. Mask the areas you want to hold in place. Enable Mesh > Transfer vertex color to sample paint from the same source surface. Soft masks reduce movement and color transfer. Subdivision levels are removed when the piece changes. Undo restores the piece in one step. Use the Scene Project brush to project a local area.",
     },
     Topic {
         title: "Saving, autosave and recovery",
