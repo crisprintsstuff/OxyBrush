@@ -3709,22 +3709,37 @@ fn selection_picker(ui: &mut Ui, ed: &mut Editor) {
     }
 }
 
-const SELECTION_PICKER_TIP: &str = "Selection shape for masking, visibility, or the active cutter";
+const SELECTION_PICKER_TIP: &str = "Selection shape for masking, visibility, Paint Groups, or a cutter";
 
 fn selection_tile(ui: &mut Ui, ed: &mut Editor) {
     use crate::editor::CutterShape;
     let cutter = ed.brush_kind.is_curve_cut();
+    let group_paint = ed.brush_kind == BrushKind::PaintGroups;
     // Modifier keys choose the gesture without changing the shelf layout.
-    let active = if cutter { ed.cut_shape } else { CutterShape::Shape(ed.selection_shape) };
+    let active = if cutter {
+        Some(ed.cut_shape)
+    } else if group_paint {
+        ed.group_paint_shape.map(CutterShape::Shape)
+    } else {
+        Some(CutterShape::Shape(ed.selection_shape))
+    };
     let (icon, label) = match active {
-        CutterShape::Line => (Icon::CutLine, "Line"),
-        CutterShape::Shape(shape) => (Icon::Selection(shape), shape.label()),
+        None => (Icon::Groups, "Freehand"),
+        Some(CutterShape::Line) => (Icon::CutLine, "Line"),
+        Some(CutterShape::Shape(shape)) => (Icon::Selection(shape), shape.label()),
     };
     let tile = widgets::tile(ui, widgets::TilePreview::Icon(icon), label, SELECTION_PICKER_TIP, CURRENT_TILE);
     egui::Popup::from_toggle_button_response(&tile).show(|ui| {
-        ui.label(RichText::new(if cutter { "Cutter shape" } else { "Selection" }).strong());
+        let heading = if cutter {
+            "Cutter shape"
+        } else if group_paint {
+            "Paint Groups shape"
+        } else {
+            "Selection"
+        };
+        ui.label(RichText::new(heading).strong());
         let mut picked = None;
-        let mut option = |ui: &mut Ui, shape: CutterShape, icon, label, tip: &str| {
+        let mut option = |ui: &mut Ui, shape: Option<CutterShape>, icon, label, tip: &str| {
             // A labeled row presents the icon and text as one click target.
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(136.0, ui.spacing().interact_size.y), egui::Sense::click());
@@ -3748,15 +3763,29 @@ fn selection_tile(ui: &mut Ui, ed: &mut Editor) {
             }
         };
         if cutter {
-            option(ui, CutterShape::Line, Icon::CutLine, "Line", "Drag a straight cut. Hold Alt to flip the side.");
+            option(
+                ui,
+                Some(CutterShape::Line),
+                Icon::CutLine,
+                "Line",
+                "Drag a straight cut. Hold Alt to flip the side.",
+            );
+        }
+        if group_paint {
+            option(ui, None, Icon::Groups, "Freehand", "Paint face groups with the brush.");
         }
         for (shape, tip) in selection_shapes() {
-            option(ui, CutterShape::Shape(shape), Icon::Selection(shape), shape.label(), tip);
+            option(ui, Some(CutterShape::Shape(shape)), Icon::Selection(shape), shape.label(), tip);
         }
         if let Some(shape) = picked {
-            if cutter {
+            if cutter && let Some(shape) = shape {
                 ed.cut_shape = shape;
-            } else if let CutterShape::Shape(selection) = shape {
+            } else if group_paint {
+                ed.group_paint_shape = match shape {
+                    Some(CutterShape::Shape(shape)) => Some(shape),
+                    _ => None,
+                };
+            } else if let Some(CutterShape::Shape(selection)) = shape {
                 ed.selection_shape = selection;
             }
             ed.select_curve = None;
@@ -9311,6 +9340,7 @@ fn select_color(action: crate::editor::SelectAction) -> Color32 {
         crate::editor::SelectAction::Unmask => Color32::from_rgb(200, 200, 255),
         crate::editor::SelectAction::ShowOnly => Color32::from_rgb(230, 230, 120),
         crate::editor::SelectAction::Hide => Color32::from_rgb(240, 120, 100),
+        crate::editor::SelectAction::PaintGroup { .. } => Color32::from_rgb(238, 158, 81),
     }
 }
 
@@ -10129,6 +10159,21 @@ mod tests {
         click_at(&mut ed, &ctx, ellipse);
         assert_eq!(ed.cut_shape, CutterShape::Shape(SelectShape::Ellipse));
         assert_eq!(ed.selection_shape, SelectShape::Lasso);
+
+        ed.brush_kind = BrushKind::PaintGroups;
+        let tile = widgets_labelled(&mut ed, &ctx, SELECTION_PICKER_TIP)[0].center();
+        click_at(&mut ed, &ctx, tile);
+        assert_eq!(widgets_labelled(&mut ed, &ctx, "Freehand").len(), 1);
+        assert!(widgets_labelled(&mut ed, &ctx, "Line").is_empty());
+        let circle = widgets_labelled(&mut ed, &ctx, "Circle")[0].center();
+        click_at(&mut ed, &ctx, circle);
+        assert_eq!(ed.group_paint_shape, Some(SelectShape::Circle));
+        assert_eq!(ed.selection_shape, SelectShape::Lasso);
+        assert_eq!(ed.cut_shape, CutterShape::Shape(SelectShape::Ellipse));
+        click_at(&mut ed, &ctx, tile);
+        let freehand = widgets_labelled(&mut ed, &ctx, "Freehand")[0].center();
+        click_at(&mut ed, &ctx, freehand);
+        assert_eq!(ed.group_paint_shape, None);
     }
 
     #[test]
