@@ -922,6 +922,7 @@ pub enum Drag {
     Retopo(Box<crate::retopo::RetopoDrag>),
     /// A drag in the Poly Edit tool (RFC 0018).
     PolyEdit(Box<crate::polyedit::PolyDrag>),
+    PolyGroupPaint(crate::polyedit::PolyGroupStroke),
     /// Ctrl/Cmd+drag in Poly Edit: paint the pick (#442), adding what the
     /// pointer passes over (`adding`) or, when the press took its element
     /// out of the pick, taking it out.
@@ -4223,6 +4224,7 @@ impl Editor {
             | Drag::SphereSize { .. }
             | Drag::Retopo(_)
             | Drag::PolyEdit(_)
+            | Drag::PolyGroupPaint(_)
             | Drag::PolyPaintPick { .. }
             | Drag::PolyGizmo(_) => true,
             Drag::FurComb(_) => {
@@ -4892,7 +4894,10 @@ impl Editor {
             self.retopo_cancel_drag();
             return;
         }
-        if matches!(self.drag, Drag::PolyEdit(_) | Drag::PolyGizmo(_) | Drag::PolyAreaSelect { .. }) {
+        if matches!(
+            self.drag,
+            Drag::PolyEdit(_) | Drag::PolyGizmo(_) | Drag::PolyAreaSelect { .. } | Drag::PolyGroupPaint(_)
+        ) {
             self.poly_cancel_drag();
             return;
         }
@@ -20125,6 +20130,91 @@ Connections: {
         assert_eq!(e.scene.active().mesh.groups(), &groups[..]);
         assert_eq!(e.scene.active().mesh.triangle_count(), n);
         assert_eq!(e.history.undo_labels().count(), 0);
+    }
+
+    #[test]
+    fn poly_edit_paints_whole_polygons_as_one_undo_without_touching_geometry() {
+        use crate::polyedit::{ElementMode, FaceAction};
+        use oxy_mesh::retopo::{Cage, Face};
+        let mut cage = Cage::default();
+        for x in [-1.5, -0.5, 0.5, 1.5] {
+            cage.positions.extend([Vec3::new(x, -0.5, 0.0), Vec3::new(x, 0.5, 0.0)]);
+        }
+        for i in 0..3 {
+            let left = i * 2;
+            cage.faces.push(Face::with_group(vec![left, left + 2, left + 3, left + 1], if i == 0 { 4 } else { 0 }));
+        }
+        let mut mesh = cage.build_mesh().unwrap();
+        let mut hidden = mesh.hidden().to_vec();
+        hidden[cage.mesh_face_triangles(&mesh, 2)[0] as usize] = true;
+        mesh.set_hidden(hidden.clone());
+        mesh.mask[0] = 0.4;
+        let positions = mesh.positions.clone();
+        let triangles = mesh.triangles.clone();
+        let mut e = editor();
+        let mut piece = Piece::new("Strip", mesh);
+        piece.cage = Some(cage);
+        e.scene = Scene::new(piece);
+        let bounds = e.scene.bounds();
+        e.camera.frame(bounds);
+        e.start_poly_edit();
+        e.set_poly_mode(ElementMode::Faces);
+        let pe = e.poly_edit.as_mut().unwrap();
+        pe.action = FaceAction::PaintGroup;
+        pe.mirror = false;
+        let left = e.camera.project(Vec3::NEG_X, e.canvas_size()).unwrap();
+        let middle = e.camera.project(Vec3::ZERO, e.canvas_size()).unwrap();
+        let right = e.camera.project(Vec3::X, e.canvas_size()).unwrap();
+
+        e.pointer = Some(left);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(middle);
+        assert!(matches!(&e.drag, Drag::PolyGroupPaint(stroke) if stroke.faces.len() == 2));
+        e.cancel_drag();
+        assert_eq!(e.history.undo_labels().count(), 0);
+        assert_eq!(group_count(&e, 4), 2);
+
+        drag(&mut e, left, right);
+        assert!(e.view.show_groups);
+        assert_eq!(group_count(&e, 5), 4, "both triangles of each visible polygon");
+        let mesh = &e.scene.active().mesh;
+        assert_eq!(mesh.positions, positions);
+        assert_eq!(mesh.triangles, triangles);
+        assert_eq!(mesh.hidden(), hidden);
+        assert_eq!(mesh.mask[0], 0.4);
+        assert_eq!(e.poly_cage().unwrap().faces.iter().map(|f| f.group).collect::<Vec<_>>(), vec![5, 5, 0]);
+        assert_eq!(e.history.undo_labels().collect::<Vec<_>>(), vec!["Poly Edit: paint groups"]);
+        e.undo();
+        e.poly_sync();
+        assert_eq!(e.poly_cage().unwrap().faces[0].group, 4);
+        assert_eq!(group_count(&e, 5), 0);
+        e.redo();
+        e.poly_sync();
+        assert_eq!(e.poly_cage().unwrap().faces[0].group, 5);
+        assert_eq!(group_count(&e, 5), 4);
+
+        e.undo();
+        e.modifiers.alt = true;
+        e.poly_edit.as_mut().unwrap().mirror = true;
+        e.scene.active_mut().mesh.set_hidden(vec![false; triangles.len()]);
+        drag(&mut e, left, middle);
+        assert_eq!(group_count(&e, 4), triangles.len(), "Alt grows the starting group across Mirror");
+
+        e.undo();
+        e.modifiers.alt = false;
+        e.modifiers.ctrl = true;
+        e.poly_edit.as_mut().unwrap().mirror = false;
+        for p in [left, right] {
+            e.pointer = Some(p);
+            e.pointer_down(PointerButton::Primary);
+            e.pointer_up();
+        }
+        e.modifiers.ctrl = false;
+        e.pointer = Some(left);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        assert_eq!(group_count(&e, 5), 4, "clicking a picked face groups the whole pick");
+        assert_eq!(e.poly_cage().unwrap().faces[1].group, 0);
     }
 
     /// Groups of the active piece's triangles, and how many have `g`.

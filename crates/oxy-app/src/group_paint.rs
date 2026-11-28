@@ -16,7 +16,7 @@ use rayon::prelude::*;
 /// leaves no gaps between pointer events.
 const SPACING: f32 = 0.3;
 
-fn new_group(groups: &[u32]) -> u32 {
+pub(crate) fn new_group(groups: &[u32]) -> u32 {
     groups.iter().copied().max().map_or(1, |group| group.saturating_add(1))
 }
 

@@ -218,34 +218,38 @@ fn poly_edit_body(ui: &mut egui::Ui, ed: &mut Editor, subdivide: &mut Option<(u3
         ui.label(RichText::new("Faces").strong());
         ui.horizontal_wrapped(|ui| {
             for a in FaceAction::ALL {
-                ui.selectable_value(&mut pe.action, a, a.label()).on_hover_text(a.help());
+                if ui.selectable_value(&mut pe.action, a, a.label()).on_hover_text(a.help()).clicked() {
+                    pe.pending = None;
+                }
             }
         });
         ui.label(RichText::new(pe.action.help()).weak().small());
-        egui::Grid::new("poly_edit_face_options").num_columns(2).show(ui, |ui| {
-            ui.label("Reach");
-            egui::ComboBox::from_id_salt("poly_reach").selected_text(pe.reach.label()).show_ui(ui, |ui| {
-                for r in Reach::ALL {
-                    ui.selectable_value(&mut pe.reach, r, r.label()).on_hover_text(reach_help(r));
+        if pe.action != FaceAction::PaintGroup {
+            egui::Grid::new("poly_edit_face_options").num_columns(2).show(ui, |ui| {
+                ui.label("Reach");
+                egui::ComboBox::from_id_salt("poly_reach").selected_text(pe.reach.label()).show_ui(ui, |ui| {
+                    for r in Reach::ALL {
+                        ui.selectable_value(&mut pe.reach, r, r.label()).on_hover_text(reach_help(r));
+                    }
+                });
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut pe.each, "Each face on its own").on_hover_text(
+                    "Extrude, inset and bevel every face separately, instead of touching faces as one block",
+                );
+                ui.end_row();
+                if pe.action == FaceAction::Bridge {
+                    ui.label("Rows");
+                    ui.add(egui::DragValue::new(&mut pe.bridge_segments).range(1..=64))
+                        .on_hover_text("Rows of faces along the bridge");
+                    ui.end_row();
+                    ui.label("Twist");
+                    ui.add(egui::DragValue::new(&mut pe.bridge_twist).range(-32..=32))
+                        .on_hover_text("Turn one end by this many corners, for a twisted bridge");
+                    ui.end_row();
                 }
             });
-            ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut pe.each, "Each face on its own").on_hover_text(
-                "Extrude, inset and bevel every face separately, instead of touching faces as one block",
-            );
-            ui.end_row();
-            if pe.action == FaceAction::Bridge {
-                ui.label("Rows");
-                ui.add(egui::DragValue::new(&mut pe.bridge_segments).range(1..=64))
-                    .on_hover_text("Rows of faces along the bridge");
-                ui.end_row();
-                ui.label("Twist");
-                ui.add(egui::DragValue::new(&mut pe.bridge_twist).range(-32..=32))
-                    .on_hover_text("Turn one end by this many corners, for a twisted bridge");
-                ui.end_row();
-            }
-        });
+        }
         if let Some(Pending::BridgeFrom(_)) = pe.pending {
             ui.label(RichText::new("Bridge: click the second face (Esc cancels)").color(REACH_EDGE));
         }
@@ -444,8 +448,11 @@ pub fn overlay(ui: &egui::Ui, ed: &mut Editor, canvas: egui::Rect) {
         return;
     }
     let knife = ed.poly_knife_on();
-    let preview = match ed.pointer {
-        Some(p) if matches!(ed.drag, Drag::None) && !knife => ed.poly_preview_at(p),
+    let preview = match (&ed.drag, ed.pointer) {
+        (Drag::PolyGroupPaint(stroke), _) => {
+            crate::polyedit::Preview { faces: stroke.faces.iter().copied().collect(), ..Default::default() }
+        }
+        (Drag::None, Some(p)) if !knife => ed.poly_preview_at(p),
         _ => crate::polyedit::Preview::default(),
     };
     let reach = preview.faces.clone();
