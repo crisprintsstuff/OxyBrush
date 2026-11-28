@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- The Fur panel labels the default growth region **Visible faces** to match how it respects face visibility.
+
 ## [4.2.1] - 2026-11-28
 
 ### Added

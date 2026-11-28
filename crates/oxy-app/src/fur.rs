@@ -275,6 +275,7 @@ impl Editor {
 }
 
 pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
+    const VISIBLE_FACES: &str = "Visible faces";
     let Some(piece) = ed.scene.try_active() else { return };
     let stored = piece.fur.as_ref().map(|coat| coat.settings);
     let editable = !piece.is_spheres() && piece.multires.is_none() && piece.link.is_none();
@@ -309,17 +310,21 @@ pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
     let count = piece.fur.as_ref().map_or(0, |coat| coat.roots.len());
     ui.add_enabled_ui(!busy && editable, |ui| {
         let selected = match draft.region {
-            Region::Whole => "Whole piece",
+            Region::Whole => VISIBLE_FACES,
             Region::Masked => "Masked",
             Region::Group(_) => "Face group",
         };
-        egui::ComboBox::from_id_salt("fur_region").selected_text(selected).show_ui(ui, |ui| {
-            ui.selectable_value(&mut draft.region, Region::Whole, "Whole piece");
-            ui.selectable_value(&mut draft.region, Region::Masked, "Masked");
-            if ui.selectable_label(matches!(draft.region, Region::Group(_)), "Face group").clicked() {
-                draft.region = Region::Group(1);
-            }
-        });
+        egui::ComboBox::from_id_salt("fur_region")
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut draft.region, Region::Whole, VISIBLE_FACES);
+                ui.selectable_value(&mut draft.region, Region::Masked, "Masked");
+                if ui.selectable_label(matches!(draft.region, Region::Group(_)), "Face group").clicked() {
+                    draft.region = Region::Group(1);
+                }
+            })
+            .response
+            .on_hover_text("Each region respects faces hidden with the Visibility tools. Unhidden faces on the far side of the piece are eligible.");
         if let Region::Group(group) = &mut draft.region {
             ui.horizontal(|ui| {
                 ui.label("Face group");

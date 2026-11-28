@@ -5,9 +5,11 @@
 
 ## Workflow
 
-Select a sculpt piece and open **Materials > Fur** in the inspector. Choose the
-whole piece, masked surface, or a face group. Set **Spacing**, **Length**, **Width**,
-and **Seed**, then click **Grow fur**. Smaller spacing makes a denser coat.
+Select a sculpt piece and open **Materials > Fur** in the inspector. Choose
+**Visible faces**, **Masked**, or **Face group**. All three respect faces hidden
+with the Visibility tools. **Visible faces** includes every unhidden face on the
+piece, including those facing away from the camera. Set **Spacing**, **Length**,
+**Width**, and **Seed**, then click **Grow fur**. Smaller spacing makes a denser coat.
 **Remove coat** clears the preview. Growing, resizing, and removing a coat
 each support Undo and Redo. Click **Comb** and drag on the surface to groom the
 coat. The current brush size and strength set its reach and influence. Release
