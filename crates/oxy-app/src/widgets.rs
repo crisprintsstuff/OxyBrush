@@ -74,7 +74,7 @@ pub fn brush_description(k: BrushKind) -> &'static str {
             "Flattens geometry to a screen-drawn plane (Curve) or flattens inside a rectangle, lasso, circle or ellipse. Alt flips the side or region."
         }
         BrushKind::LineSplit => {
-            "Slices along a screen-drawn plane (Curve) into a new polygroup, or assigns a new polygroup to faces inside a closed shape. Alt flips the side or region."
+            "Adds edges along the drawn line or shape and creates a face group. Hold Alt to group the opposite side or the outside of a closed shape."
         }
         BrushKind::CutAway => {
             "Trims away one side of a screen-drawn plane and caps it (Curve), or removes faces inside a closed shape and closes the holes. Alt flips the side or region."
