@@ -9,7 +9,11 @@ use crate::pose::{self, GizmoMode, Handle};
 use glam::{Mat3, Vec2, Vec3};
 use oxy_doc::{Piece, Scene, autosave, format};
 use oxy_history::Step;
-use oxy_mesh::{Mesh, MeshData, primitives, topo};
+use oxy_mesh::{
+    Mesh, MeshData, primitives,
+    screen_cut::{self, OutlineSplit},
+    topo,
+};
 use oxy_render::{BackgroundStyle, Camera, MatcapPreset, ViewSettings, default_focal_mm, quantize_focal_mm};
 use oxy_sculpt::{
     Alpha, AlphaStamp, Axis, BrushKind, BrushSettings, BuiltinAlpha, Falloff, StoredChange, Stroke, StrokeRecipe,
@@ -1165,6 +1169,11 @@ pub enum JobResult {
     },
     /// A new mesh (remesh, merge, decimate); subdivision levels are dropped.
     Mesh(Mesh),
+    /// A shaped Line Split, checked against the mesh that was cut.
+    OutlineSplit {
+        cut: Option<OutlineSplit>,
+        source: [u64; 3],
+    },
     /// New pieces to add after the target (e.g. a LOD chain), as (name, mesh).
     NewPieces(Vec<(String, Mesh)>),
     /// A new primitive piece (Add > Cylinder, Cone), added and made active.
@@ -5019,37 +5028,7 @@ impl Editor {
                     self.status = format!("Clipped {} vertices {region}", moved.len());
                 }
             }
-            BrushKind::LineSplit => {
-                let mesh = &self.scene.active().mesh;
-                let new_group = mesh.next_free_group();
-                let mut count = 0;
-                let groups: Vec<u32> = mesh
-                    .triangles
-                    .iter()
-                    .enumerate()
-                    .map(|(ti, t)| {
-                        if mesh.hidden().get(ti).copied().unwrap_or(false) {
-                            return mesh.groups()[ti];
-                        }
-                        let c = t.iter().map(|&i| mesh.positions[i as usize]).sum::<Vec3>() / 3.0;
-                        if in_region(c) {
-                            count += 1;
-                            new_group
-                        } else {
-                            mesh.groups()[ti]
-                        }
-                    })
-                    .collect();
-                if count == 0 {
-                    self.status = "No faces in that shape".into();
-                    return;
-                }
-                self.edit_faces(kind.label(), |m| m.set_groups(groups));
-                // Shaped splits edit face groups, so the wireframe alone
-                // cannot show the result.
-                self.view.show_groups = true;
-                self.status = format!("Grouped {count} faces {region}");
-            }
+            BrushKind::LineSplit => self.split_outline(outline, opposite, curve),
             BrushKind::CutAway => {
                 let mesh = &self.scene.active().mesh;
                 let keep = |ti: usize| {
@@ -5086,6 +5065,43 @@ impl Editor {
             }
             _ => {}
         }
+    }
+
+    fn split_outline(&mut self, outline: &[Vec2], opposite: bool, curve: bool) {
+        let mesh = self.scene.active().mesh.clone();
+        let source = repair_source(&mesh);
+        let outline = outline.to_vec();
+        let size = self.canvas_size();
+        let projection = self.camera.view_projection(size.x / size.y);
+        let center = self.symmetry_center();
+        let transforms = self.symmetry.transforms();
+        self.start_job(BrushKind::LineSplit.label().into(), Vec::new(), move || {
+            let project = |copy: usize, point: Vec3| {
+                let p = center + transforms[copy] * (point - center);
+                let clip = projection * p.extend(1.0);
+                if clip.w <= 0.0 || !clip.is_finite() {
+                    return None;
+                }
+                let ndc = clip.truncate() / clip.w;
+                let pixel = Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y);
+                pixel.is_finite().then_some((pixel, clip.w))
+            };
+            let selected = |p| {
+                let hit = (0..transforms.len()).any(|copy| {
+                    project(copy, p).is_some_and(|(pixel, _)| {
+                        if curve {
+                            crate::select_shapes::curve_side(&outline, pixel)
+                        } else {
+                            point_in_polygon(pixel, &outline)
+                        }
+                    })
+                });
+                hit != opposite
+            };
+            let cut = screen_cut::line_split(&mesh, &outline, curve, transforms.len(), project, selected)
+                .map_err(|error| error.to_string())?;
+            Ok(JobResult::OutlineSplit { cut, source })
+        });
     }
 
     fn finish_curve_cut(&mut self, kind: BrushKind, p0: Vec2, p1: Vec2) {
@@ -9796,10 +9812,34 @@ impl Editor {
                 doc.history.record_compound(job.label.clone(), steps);
                 format!("{}: {count} pieces added in {secs:.1} s", job.label)
             }
-            Ok(JobResult::Mesh(mesh)) => {
+            Ok(result @ (JobResult::Mesh(_) | JobResult::OutlineSplit { .. })) => {
                 let doc = &mut self.documents[doc_idx];
                 let Some(target_index) = doc.scene.index_of(job.target) else {
                     return format!("{}: the piece was deleted meanwhile", job.label);
+                };
+                let mesh = match result {
+                    JobResult::Mesh(mesh) => mesh,
+                    JobResult::OutlineSplit { cut, source } => {
+                        let piece = &mut doc.scene.pieces[target_index];
+                        if repair_source(&piece.mesh) != source {
+                            return "Line Split cancelled because the piece changed".into();
+                        }
+                        let Some(cut) = cut else { return "No faces in that shape".into() };
+                        if is_active {
+                            self.view.show_groups = true;
+                        }
+                        match cut {
+                            OutlineSplit::Topology(mesh) => *mesh,
+                            OutlineSplit::Groups(groups) => {
+                                let previous = piece.mesh.groups().to_vec();
+                                let hidden = piece.mesh.hidden().to_vec();
+                                piece.mesh.set_groups(groups);
+                                doc.history.record_faces(&job.label, piece.id, previous, hidden);
+                                return "Line Split: added a face group".into();
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
                 };
                 let tris = mesh.triangle_count();
                 let mut steps = Vec::new();
@@ -19319,6 +19359,9 @@ Connections: {
             assert_eq!(e.scene.active().mesh.positions, before.positions);
 
             e.select_curve_apply(false);
+            if kind == BrushKind::LineSplit {
+                wait_job(&mut e);
+            }
             let mesh = &e.scene.active().mesh;
             match kind {
                 BrushKind::PlaneClip => {
@@ -19336,6 +19379,8 @@ Connections: {
                     }
                 }
                 BrushKind::LineSplit => {
+                    assert!(mesh.triangle_count() > before.triangle_count(), "{}", e.status);
+                    assert!(oxy_topo::check_watertight(mesh));
                     let project = |p| e.camera.project(p, e.canvas_size()).unwrap();
                     let curve_side = |p| crate::select_shapes::curve_side(&points, p);
                     let straight = [points[0], points[2]];
@@ -19360,32 +19405,45 @@ Connections: {
     }
 
     #[test]
-    fn shape_cut_circle_line_split_new_polygroup() {
-        let mut e = editor();
-        e.canvas = [0.0, 0.0, 800.0, 600.0];
-        e.brush_kind = BrushKind::LineSplit;
-        e.cut_shape = CutterShape::Shape(SelectShape::Circle);
-        e.view.wireframe = true;
-        e.view.show_groups = false;
-        let orig_tcount = e.scene.active().mesh.triangle_count();
-        let orig_groups = e.scene.active().mesh.groups().iter().copied().collect::<std::collections::HashSet<_>>();
-        assert_eq!(orig_groups.len(), 1);
+    fn closed_line_split_shapes_insert_edges_reveal_groups_and_undo() {
+        let lo = Vec2::new(330.0, 240.0);
+        let hi = Vec2::new(470.0, 360.0);
+        let rect = [lo, hi];
+        let lasso = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+        let circle = [Vec2::new(400.0, 300.0), Vec2::new(470.0, 300.0)];
+        for (shape, points) in [
+            (SelectShape::Rectangle, rect.as_slice()),
+            (SelectShape::Lasso, lasso.as_slice()),
+            (SelectShape::Circle, circle.as_slice()),
+            (SelectShape::Ellipse, rect.as_slice()),
+        ] {
+            let mut e = editor();
+            e.canvas = [0.0, 0.0, 800.0, 600.0];
+            e.symmetry = Symmetry::default();
+            e.brush_kind = BrushKind::LineSplit;
+            e.cut_shape = CutterShape::Shape(shape);
+            e.view.wireframe = true;
+            e.view.show_groups = false;
+            let before = e.scene.active().mesh.to_data();
+            e.pointer = Some(points[0]);
+            e.pointer_down(PointerButton::Primary);
+            assert!(matches!(e.drag, Drag::ShapeCut { shape: actual, .. } if actual == shape));
+            for &point in &points[1..] {
+                e.pointer_moved(point);
+            }
+            e.pointer_up();
+            assert!(e.job.is_some());
+            wait_job(&mut e);
 
-        // Circle centred on the sphere, large enough to catch some faces.
-        e.pointer = Some(Vec2::new(400.0, 300.0));
-        e.pointer_down(PointerButton::Primary);
-        assert!(matches!(e.drag, Drag::ShapeCut { shape: SelectShape::Circle, .. }));
-        e.pointer_moved(Vec2::new(520.0, 300.0));
-        e.pointer_up();
-
-        assert_eq!(e.scene.active().mesh.triangle_count(), orig_tcount, "Line Split shape keeps topology");
-        let groups: std::collections::HashSet<u32> = e.scene.active().mesh.groups().iter().copied().collect();
-        assert!(groups.len() >= 2, "faces inside the circle get a new polygroup");
-        assert!(e.view.wireframe && e.view.show_groups, "the new group is visible in a wireframe-only view");
-        assert!(e.status.contains("Grouped"), "{}", e.status);
-
-        e.undo();
-        assert_eq!(e.scene.active().mesh.groups().iter().copied().collect::<std::collections::HashSet<_>>().len(), 1);
+            let mesh = &e.scene.active().mesh;
+            assert!(mesh.triangle_count() > before.triangles.len(), "{shape:?}: {}", e.status);
+            assert!(oxy_topo::check_watertight(mesh), "{shape:?}");
+            let groups = mesh.groups().iter().copied().collect::<std::collections::HashSet<_>>();
+            assert_eq!(groups.len(), 2, "{shape:?}");
+            assert!(e.view.wireframe && e.view.show_groups, "the new group is visible");
+            e.undo();
+            assert_eq!(e.scene.active().mesh.to_data(), before);
+        }
     }
 
     #[test]

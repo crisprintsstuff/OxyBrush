@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Fixed
 
+- Line Split inserts edges along Rectangle, Lasso, Circle, Ellipse, and Curve cuts. [#660](https://github.com/crisprintsstuff/OxyBrush/issues/660)
 - The Fur panel labels the default growth region **Visible faces** to match how it respects face visibility.
 - OxyRemesh snaps the final mesh and transfers paint, masks, and face groups directly from the original sculpt. When a denser resample yields no usable field mesh, it retries against the original. A closed, connected sculpt can use a voxel fallback sized from the face target if the field solve still fails. Explicit quads survive saving and reopening the project.
 
