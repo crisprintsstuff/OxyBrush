@@ -356,6 +356,7 @@ pub struct PolyEdit {
     /// The mesh's face version the polygons last took face groups from.
     pub groups_seen: u64,
     smooth: Option<(Cage, Mesh)>,
+    smooth_edges: Vec<oxy_render::ModelingEdge>,
     /// Levels the preview shows (fewer than asked on big cages).
     pub smooth_shown: u32,
     /// Levels for Subdivide (smooth) and Smooth and sculpt.
@@ -616,6 +617,7 @@ impl Editor {
             bevel_profile: 0.5,
             smooth_preview: 0,
             smooth: None,
+            smooth_edges: Vec::new(),
             smooth_shown: 0,
             subdivide_levels: 1,
             soft: false,
@@ -2755,6 +2757,7 @@ impl Editor {
         let Some(cage) = cage.filter(|_| levels > 0) else {
             if let Some(pe) = self.poly_edit.as_mut() {
                 pe.smooth = None;
+                pe.smooth_edges.clear();
             }
             return;
         };
@@ -2766,9 +2769,18 @@ impl Editor {
             return;
         }
         let snapshot = cage.clone();
-        let mesh = oxy_mesh::catmull_clark::subdivide_levels(&snapshot, levels).build_mesh();
+        let (mut preview, edges) = oxy_mesh::catmull_clark::preview_edges(&snapshot, levels);
+        let lines = edges
+            .into_iter()
+            .map(|(vertices, crease)| oxy_render::ModelingEdge {
+                ends: vertices.map(|v| preview.positions[v as usize]),
+                crease,
+            })
+            .collect();
+        let mesh = preview.build_mesh();
         if let (Some(pe), Some(mesh)) = (self.poly_edit.as_mut(), mesh) {
             pe.smooth = Some((snapshot, mesh));
+            pe.smooth_edges = lines;
             pe.smooth_shown = levels;
         }
     }
@@ -2879,6 +2891,53 @@ impl Editor {
             return pe.smooth.as_ref().map(|_| pe.piece);
         }
         self.dyn_smooth.as_ref().map(|(id, _, _)| *id)
+    }
+
+    pub(crate) fn poly_overlay_preview_version(&self) -> Option<u64> {
+        let (_, mesh) = self.poly_edit.as_ref()?.smooth.as_ref()?;
+        Some(mesh.topology_version())
+    }
+
+    pub(crate) fn sync_poly_overlay(
+        &self,
+        viewport: &mut oxy_render::ViewportRenderer,
+        device: &wgpu::Device,
+        preview_draw: Option<u64>,
+    ) {
+        let Some(pe) = &self.poly_edit else {
+            viewport.sync_modeling_edges(device, None, Vec::new);
+            return;
+        };
+        if let (Some(id), Some((_, mesh))) = (preview_draw, &pe.smooth) {
+            let key = (id, [mesh.topology_version(), mesh.edit_version(), mesh.face_version()]);
+            viewport.sync_modeling_edges(device, Some(key), || pe.smooth_edges.clone());
+            return;
+        }
+        let Some(piece) = self.scene.get(pe.piece).filter(|piece| piece.visible) else {
+            viewport.sync_modeling_edges(device, None, Vec::new);
+            return;
+        };
+        let Some(cage) = piece.cage.as_ref().filter(|cage| !cage.creases.is_empty() && cage.is_linked_to(&piece.mesh))
+        else {
+            viewport.sync_modeling_edges(device, None, Vec::new);
+            return;
+        };
+        let mesh = &piece.mesh;
+        let key = (piece.id, [mesh.topology_version(), mesh.edit_version(), mesh.face_version()]);
+        viewport.sync_modeling_edges(device, Some(key), || {
+            cage.live_creases()
+                .into_iter()
+                .filter(|&([a, b], _)| {
+                    mesh.vertex_triangles(a)
+                        .iter()
+                        .any(|&t| !mesh.hidden()[t as usize] && mesh.triangles[t as usize].contains(&b))
+                })
+                .map(|(vertices, crease)| oxy_render::ModelingEdge {
+                    ends: vertices.map(|v| mesh.positions[v as usize]),
+                    crease,
+                })
+                .collect()
+        });
     }
 
     pub fn poly_smooth_mesh_mut(&mut self) -> Option<&mut Mesh> {

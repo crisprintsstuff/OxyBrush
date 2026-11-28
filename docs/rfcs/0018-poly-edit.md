@@ -230,6 +230,11 @@ triangle ranges. No work is added to the sculpting per-dab path.
   Repeat works; Escape cancels a drag.
 - **Headless screenshots** of the overlay and reach highlight.
 
+The viewport depth-tests crease lines against the displayed mesh. In Smooth
+Preview, trace only the descendants of the original polygon edges on the
+subdivided surface. The crease color keeps the original edge’s weight, and
+picking still uses the editable cage. [#633](https://github.com/crisprintsstuff/OxyBrush/issues/633)
+
 ## Phasing and size
 
 | Step | What | Rough size |

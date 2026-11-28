@@ -469,24 +469,6 @@ pub fn overlay(ui: &egui::Ui, ed: &mut Editor, canvas: egui::Rect) {
         .collect();
     let eye = ed.camera.eye();
     let facing = |f: usize| face_normal(c, f).dot(eye - oxy_mesh::polyedit::face_center(c, f)) > 0.0;
-    // Without the smooth preview the renderer draws the edges, depth-tested
-    // (`poly_wire_piece`); drawn here they'd show through the surface.
-    let smooth = ed.poly_wire_piece().is_none();
-    if smooth && c.faces.len() <= MAX_DRAWN_FACES {
-        let front: Vec<usize> = (0..c.faces.len()).filter(|&f| facing(f)).collect();
-        for [a, b] in outline_edges(c, &front) {
-            if let (Some(pa), Some(pb)) = (screen[a as usize], screen[b as usize]) {
-                painter.line_segment([pa, pb], Stroke::new(1.0, EDGE));
-            }
-        }
-    }
-    // Creased edges, thicker, with their weight in the color's strength.
-    for ([a, b], w) in c.live_creases() {
-        if let (Some(pa), Some(pb)) = (screen[a as usize], screen[b as usize]) {
-            let alpha = (110.0 + 145.0 * w) as u8;
-            painter.line_segment([pa, pb], Stroke::new(2.5, Color32::from_rgba_unmultiplied(200, 120, 255, alpha)));
-        }
-    }
     let hot = if preview.deletes { DELETE } else { REACH_EDGE };
     for [a, b] in &preview.edges {
         if let (Some(pa), Some(pb)) = (screen[*a as usize], screen[*b as usize]) {
