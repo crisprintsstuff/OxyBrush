@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-4.2.1-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-4.2.2-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -30,7 +30,7 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 
 ## 2. First ten minutes
 
-1. **Welcome window.** Click **Sphere** (or **Start sculpting**). Pick a **Layout** there too; on a touchscreen or tablet, try **Touch friendly**. The window only appears on the first start; reopen it from **Help > Welcome screen**, and switch layouts any time in **Settings > Layout**. Try **Settings > Arrange panels** (e.g. brushes at the bottom) and drag a brush in the shelf to a new position. Tell us if anything in it is confusing. If you'd like to hear about new test builds, turn on **Settings > Updates > Tell me about new versions** (it's off by default; only GitHub is contacted).
+1. **Welcome window.** Click **Sphere** (or **Start sculpting**). Pick a **Layout** there too; on a touchscreen or tablet, try **Touch friendly**. The window only appears on the first start; reopen it from **Help > Welcome screen**, and switch layouts any time in **Settings > Layout**. Try **Settings > Arrange panels** (e.g. brushes at the bottom) and drag a brush in the shelf to a new position. Tell us if anything in it is confusing. To hear about public test builds, choose **Beta** under **Preferences > Updates > Release channel** and enable **Tell me about new versions**. You can also use **Check now** there.
 2. **Look around.** Drag on empty space to orbit (hold **Shift** for 45° steps), scroll to zoom, right-drag to pan. Press **F** to frame the model, **F1** for all shortcuts. **Settings > Keymap** rebinds any key or the mouse (the **MMB orbit** preset, and **Ctrl carves, Alt masks**). Try **View > Focal length** (or the lens button beside the viewport): the model should stay about the same size while the perspective changes, and orthographic view (O) should ignore it. Try **View > Flat shading** and **View > Align cursor to surface** (the brush ring then lies on the clay; until you turn that on, and whenever the pointer is off the model, the ring stays flat to the screen). Load a matcap image of your own from the material picker (top left). **View > Background** (also under Settings) switches the viewport between the soft gradient and one flat color; Colors… sets those colors, and Reset to default puts the original gradient back. If you prefer starting strokes beside the model, turn on **Settings > Strokes can start on empty space** and orbit with the middle mouse button.
 3. **Sculpt.** Drag on the sphere. Try brushes **1–9** and **0** (see the left shelf). Hold **Shift** to smooth, **Ctrl** to mask, **Alt** to invert (or switch **Raise / Carve** in the size/strength bar). Resize the brush with **[** and **]**. Click the brush, alpha or material preview at the top left to pick from thumbnails, and try the axis gizmo (top right of the viewport) and the drag buttons in the strip beside it. The ball-shaped button in that strip switches **shading** (ambient occlusion and cavity) on and off; tell us if it looks wrong or slows your computer down.
 4. **Undo** with **Ctrl+Z**, redo with **Ctrl+Shift+Z**. Press **Ctrl+K** and type a few letters of a command (try "top view" or "remesh"), or press **Space** and type part of a brush name; Enter runs it. **F2** opens the built-in guide; search it for anything you got stuck on and tell us what was missing. Right-click the model (or hold **Q**) for a quick size/strength menu at the cursor. With **Grab** (key 0), hold **Alt** to pull the surface along its normal, and try **Grab through** in the brush settings.
@@ -44,6 +44,14 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 4.2.2 smoke test
+
+1. **Updater.** In **Preferences > Updates**, verify Stable is selected on a fresh install. Select Beta, use **Check now**, and confirm the result identifies the Beta channel. Restart and check the selection. Automatic checks are opt-in. For Flatpak, check updates through Flatpak.
+2. **Kelvin Grab.** Compare the same pull with **Grab**, **Bi-Scale Grab**, and **Tri-Scale Grab** in the brush inspector. Check that deformation is progressively more localized. Save a preset and switch brushes to check the setting is remembered.
+3. **OxyRemesh and Project Detail.** Remesh a painted, masked sculpt at a low face target. Check that the whole connected shape and its attributes come across. Try **Mesh > Transfer vertex color** with **Project onto…** and check that the destination mask protects the sculpt.
+4. **Poly Edit.** Paint Groups across several connected polygons, extend the starting group with Alt, and Undo. Toggle **Smooth Preview** and orbit to check that occluded creases stay hidden. Try the Paint Groups selection shapes and the Line Split smoke test above.
+5. **Fur.** Try the rebind, split-view preview density, and **Bake for print** steps in the fur smoke test below.
 
 ## 4.2.1 smoke test
 

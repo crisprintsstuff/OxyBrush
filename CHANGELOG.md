@@ -4,6 +4,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.2.2] - 2026-11-28
+
 ### Added
 
 - **Updater channels.** Choose Stable or Beta in Preferences → Updates. Beta checks the OxyBrush-Beta releases feed and reports when the feed is empty. [RFC 0002](docs/rfcs/0002-updates.md)
@@ -26,6 +28,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 - Line Split inserts edges along Rectangle, Lasso, Circle, Ellipse, and Curve cuts. [#660](https://github.com/crisprintsstuff/OxyBrush/issues/660)
 - The Fur panel labels the default growth region **Visible faces** to match how it respects face visibility.
 - OxyRemesh snaps the final mesh and transfers paint, masks, and face groups directly from the original sculpt. When a denser resample yields no usable field mesh, it retries against the original. A closed, connected sculpt can use a voxel fallback sized from the face target if the field solve still fails. Explicit quads survive saving and reopening the project.
+
+### Documentation
+
+- [RFC 0065](docs/rfcs/0065-cloth-sculpting.md) proposes a Cloth filter and brush.
 
 ## [4.2.1] - 2026-11-28
 
@@ -1388,7 +1394,8 @@ First public alpha.
 - Settings are not remembered between sessions.
 - The Windows installer is not code-signed (SmartScreen warning).
 
-[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.1...HEAD
+[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.2...HEAD
+[4.2.2]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.1.4...v4.2.0
 [4.1.4]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.1.3...v4.1.4
