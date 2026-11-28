@@ -8,6 +8,7 @@ use oxy_history::Step;
 use oxy_mesh::fur::{Coat, Region, Settings};
 use oxy_mesh::{Aabb, Mesh, RayHit};
 use oxy_render::Camera;
+use oxy_topo::fur_bake;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -322,6 +323,23 @@ impl Editor {
         });
     }
 
+    pub fn bake_fur(&mut self, options: fur_bake::Options) {
+        self.pointer_up();
+        let Some(piece) = self.scene.try_active() else { return };
+        let Some(coat) = &piece.fur else { return };
+        if piece.is_spheres() || piece.multires.is_some() || piece.link.is_some() {
+            self.status = "Bake fur on a sculpt piece at a single subdivision level".into();
+            return;
+        }
+        let source = versions(&piece.mesh);
+        let mesh = piece.mesh.clone();
+        let coat = Arc::clone(coat);
+        self.start_job("Bake fur for print".into(), Vec::new(), move || {
+            let bake = fur_bake::bake(&mesh, &coat, options)?;
+            Ok(JobResult::FurBake { bake: Box::new(bake), coat, source })
+        });
+    }
+
     fn remove_fur(&mut self) {
         self.pointer_up();
         let Some(piece) = self.scene.try_active_mut() else { return };
@@ -438,6 +456,31 @@ pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
             ed.remove_fur();
         }
     });
+    if stored.is_some() {
+        ui.collapsing("Print bake", |ui| {
+            ui.label("Creates a solid piece and hides the groomed source.");
+            ui.add_enabled_ui(!busy && editable && !coat_needs_binding, |ui| {
+                let bake_key = key.with("print_bake");
+                let mut options = ui.data_mut(|data| {
+                    data.get_temp::<fur_bake::Options>(bake_key).unwrap_or(fur_bake::Options {
+                        diameter: span * 0.025,
+                        resolution: fur_bake::DEFAULT_RESOLUTION,
+                    })
+                });
+                ui.add(crate::widgets::Bar(
+                    egui::Slider::new(&mut options.diameter, span * 0.005..=span * 0.12).text("Tuft diameter"),
+                ))
+                .on_hover_text("In scene units. The bake can thicken tufts to match its voxel resolution.");
+                ui.add(crate::widgets::Bar(
+                    egui::Slider::new(&mut options.resolution, fur_bake::RESOLUTION_RANGE).text("Resolution"),
+                ));
+                if ui.button("Bake for print").clicked() {
+                    ed.bake_fur(options);
+                }
+                ui.data_mut(|data| data.insert_temp(bake_key, options));
+            });
+        });
+    }
     ui.data_mut(|data| data.insert_temp(key, (stored, draft)));
 }
 

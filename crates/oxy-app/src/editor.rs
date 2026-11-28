@@ -1168,6 +1168,11 @@ pub enum JobResult {
         coat: Arc<oxy_mesh::fur::Coat>,
         source: [u64; 3],
     },
+    FurBake {
+        bake: Box<oxy_topo::fur_bake::Bake>,
+        coat: Arc<oxy_mesh::fur::Coat>,
+        source: [u64; 3],
+    },
     /// A new mesh (remesh, merge, decimate); subdivision levels are dropped.
     Mesh(Mesh),
     /// A shaped Line Split, checked against the mesh that was cut.
@@ -9770,6 +9775,32 @@ impl Editor {
                     None => format!("Grew a fur coat with {strands} strands"),
                 }
             }
+            Ok(JobResult::FurBake { bake, coat, source }) => {
+                let doc = &mut self.documents[doc_idx];
+                let Some(index) = doc.scene.index_of(job.target) else {
+                    return "Fur bake cancelled because the piece was removed".into();
+                };
+                let piece = &doc.scene.pieces[index];
+                if crate::fur::versions(&piece.mesh) != source
+                    || !piece.fur.as_ref().is_some_and(|current| Arc::ptr_eq(current, &coat))
+                {
+                    return "Fur bake cancelled because the surface or coat changed".into();
+                }
+                let name = doc.scene.unique_name(&format!("{} fur bake", piece.name));
+                let mut baked = Piece::new(name, bake.mesh);
+                baked.material = piece.material.clone();
+                baked.symmetry_center = piece.symmetry_center;
+                let mut steps = Vec::new();
+                if piece.visible {
+                    steps.push(Step::Visible { piece: piece.id, previous: true });
+                    doc.scene.pieces[index].visible = false;
+                }
+                doc.scene.pieces.insert(index + 1, baked);
+                doc.scene.set_active(index + 1);
+                steps.push(Step::Inserted { index: index + 1 });
+                doc.history.record_compound(&job.label, steps);
+                format!("Baked {} tufts at {:.4} diameter", bake.tufts, bake.diameter)
+            }
             Ok(JobResult::MadeReal(name, mesh, copies)) => {
                 let doc = &mut self.documents[doc_idx];
                 let name = doc.scene.unique_name(&name);
@@ -15241,6 +15272,46 @@ mod tests {
         assert_eq!(reopened.scene.active().fur.as_ref(), Some(&paused));
         reopened.redo();
         assert_eq!(reopened.scene.active().fur.as_ref(), Some(&rebound));
+    }
+
+    #[test]
+    fn fur_print_bake_adds_an_exportable_copy_and_undo_restores_the_groomed_source() {
+        use oxy_mesh::fur::{Coat, Settings};
+        use oxy_topo::fur_bake;
+        let mut e = editor();
+        let piece = e.scene.active_mut();
+        let source_id = piece.id;
+        let geometry = piece.mesh.to_data();
+        let settings = Settings { spacing: 0.3, length: 0.13, ..Settings::for_span(2.0) };
+        let coat = Arc::new(Coat::generate(&geometry, settings));
+        piece.fur = Some(Arc::clone(&coat));
+        e.bake_fur(fur_bake::Options { diameter: 0.10, resolution: 64 });
+        wait_job(&mut e);
+        assert_eq!(e.scene.pieces.len(), 2, "{}", e.status);
+        let baked = e.scene.active();
+        assert!(baked.visible && baked.fur.is_none());
+        assert!(oxy_topo::check_watertight(&baked.mesh));
+        let baked_id = baked.id;
+        let triangles = baked.mesh.triangle_count();
+        let source = e.scene.get(source_id).unwrap();
+        assert!(!source.visible);
+        assert_eq!(source.mesh.to_data(), geometry);
+        assert!(Arc::ptr_eq(source.fur.as_ref().unwrap(), &coat));
+        let path = std::env::temp_dir().join(format!("oxy-fur-bake-{}.stl", std::process::id()));
+        e.export(&path);
+        assert!(e.status.starts_with("Exported"), "{}", e.status);
+        let exported = oxy_io::import(&path).unwrap();
+        std::fs::remove_file(path).ok();
+        assert_eq!(exported.triangle_count(), triangles);
+        assert!(oxy_topo::check_watertight(&exported));
+        e.undo();
+        assert_eq!(e.scene.pieces.len(), 1);
+        assert_eq!(e.scene.active().id, source_id);
+        assert!(e.scene.active().visible);
+        e.redo();
+        assert_eq!(e.scene.pieces.len(), 2);
+        assert!(e.scene.get(baked_id).unwrap().visible);
+        assert!(!e.scene.get(source_id).unwrap().visible);
     }
 
     #[test]

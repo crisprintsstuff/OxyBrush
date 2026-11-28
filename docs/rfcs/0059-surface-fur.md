@@ -1,6 +1,6 @@
 # RFC 0059 — Surface fur
 
-- **Status:** Viewport coats, guide combing, adaptive preview density, and coat rebinding implemented
+- **Status:** Viewport coats, guide combing, adaptive preview density, rebinding, and print baking implemented
 - **Scope:** Short groomable coats on sculpt pieces.
 
 ## Workflow
@@ -88,9 +88,24 @@ headings into the new surface planes. It reports how many roots transferred.
 If none match, the existing coat stays paused. Undo restores the paused coat
 in one step, and the groom and its topology can be restored separately.
 
-## Follow-up
+## Print bake
 
-Printing calls for a separate bake that thickens and fuses tufts.
+On a single closed, outward-facing sculpt with a bound coat, open
+**Materials > Fur > Print bake**. Set **Tuft diameter** in scene units and
+**Resolution**, then click **Bake for print**. The bake unions the thickened
+tufts with the full sculpt, including any faces hidden in the viewport.
+Only roots on unhidden faces contribute tufts. The bake adds a solid
+piece, hides the groomed source, and selects the result. Undo restores the
+source. Export the visible bake with **File > Export** as STL or 3MF.
+
+The worker uses the full groomed strand transforms. It takes one root per
+spatial cell, up to 4,096 tufts, and follows each tuft's curved centerline
+with tapering round cones. Roots extend into the sculpt and share its
+sparse voxel field. A base diameter of at least four voxels keeps the
+thickened tufts resolvable. Resolution ranges from 64 to 256 across the
+longest side. The worker checks the output for a closed, connected surface
+before it adds the piece. Check the exported scale and tuft thickness in
+the slicer for the printer and material you use.
 
 ## Acceptance
 
@@ -108,3 +123,5 @@ Printing calls for a separate bake that thickens and fuses tufts.
   attached to the same surface. Undo, Redo, and reopening preserve the groom.
 - Zooming away reduces the number of drawn strands. Zooming back restores the
   same coat, and split panes choose density independently.
+- Baking a groomed coat adds one closed piece with solid tufts. It exports
+  as a closed STL, and Undo restores the editable groom and its visibility.
