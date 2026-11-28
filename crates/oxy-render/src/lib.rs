@@ -10,6 +10,7 @@ mod camera;
 mod glass;
 mod hard_edges;
 pub mod lighting;
+mod modeling;
 mod reference;
 pub use reference::ReferencePlane;
 pub mod matcap;
@@ -21,6 +22,7 @@ pub use camera::{
 pub use glass::GlassMaterial;
 pub use hard_edges::DEFAULT_SPLIT_ANGLE_DEG;
 pub use matcap::MatcapPreset;
+pub use modeling::ModelingEdge;
 
 use bytemuck::{Pod, Zeroable};
 use oxy_mesh::Mesh;
@@ -502,6 +504,7 @@ struct GpuMesh {
 pub struct ViewportRenderer {
     pipeline: wgpu::RenderPipeline,
     wireframe_pipeline: wgpu::RenderPipeline,
+    modeling: modeling::ModelingPass,
     /// The same three for instanced items (surface instances), so ordinary
     /// pieces keep their vertex shader exactly as it was.
     pipeline_instanced: wgpu::RenderPipeline,
@@ -1151,6 +1154,7 @@ impl ViewportRenderer {
             shadow_group,
             pipeline,
             wireframe_pipeline,
+            modeling: modeling::ModelingPass::new(device, &background_layout, &wireframe_shader, color_format),
             pipeline_instanced,
             glass_pipeline,
             glass_pipeline_instanced,
@@ -1180,6 +1184,16 @@ impl ViewportRenderer {
         };
         r.set_matcap(queue, MatcapPreset::Terracotta);
         r
+    }
+
+    /// Cache the edited piece's guide lines by draw ID and mesh revisions.
+    pub fn sync_modeling_edges(
+        &mut self,
+        device: &wgpu::Device,
+        key: Option<(u64, [u64; 3])>,
+        edges: impl FnOnce() -> Vec<ModelingEdge>,
+    ) {
+        self.modeling.sync(device, key, edges);
     }
 
     /// Whether face-group colors are exact per triangle (vs. per vertex).
@@ -1894,6 +1908,7 @@ impl ViewportRenderer {
         let opacity = f64::from(settings.xray_opacity.clamp(0.0, 1.0));
         let draw_xray = opacity > 0.0 && items.iter().any(ghosted);
         let draw_glass = items.iter().any(refractive);
+        let draw_modeling = self.modeling.shown(items.iter().filter(|item| !ghosted(item) || opacity > 0.0));
         let mesh_pipelines = [&self.pipeline, &self.pipeline_instanced];
         let all_wires = settings.wireframe && settings.wireframe_opacity > 0.001;
         // 0. Shadow maps: the opaque pieces, depth only, from each light.
@@ -1954,7 +1969,11 @@ impl ViewportRenderer {
                     view: depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: if draw_xray || draw_glass { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                        store: if draw_xray || draw_glass || draw_modeling {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -2022,7 +2041,7 @@ impl ViewportRenderer {
                             view: depth,
                             depth_ops: Some(wgpu::Operations {
                                 load: wgpu::LoadOp::Load,
-                                store: if draw_xray || draw_back_faces {
+                                store: if draw_xray || draw_back_faces || draw_modeling {
                                     wgpu::StoreOp::Store
                                 } else {
                                     wgpu::StoreOp::Discard
@@ -2083,7 +2102,10 @@ impl ViewportRenderer {
                     color_attachments: &[attachment(&t.color, transparent), attachment(&t.normal_depth, transparent)],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: depth,
-                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }),
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: if draw_modeling { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                        }),
                         stencil_ops: None,
                     }),
                     timestamp_writes: None,
@@ -2113,6 +2135,23 @@ impl ViewportRenderer {
             pass.set_bind_group(0, &t.ao_group, &[]);
             pass.set_blend_constant(wgpu::Color { r: opacity, g: opacity, b: opacity, a: opacity });
             pass.draw(0..3, 0..1);
+        }
+        if draw_modeling {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("oxy modeling edges"),
+                color_attachments: &[attachment(target, wgpu::LoadOp::Load)],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_viewport(x, y, vw, vh, 0.0, 1.0);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            self.modeling.draw(&mut pass);
         }
         if self.references.visible(true) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

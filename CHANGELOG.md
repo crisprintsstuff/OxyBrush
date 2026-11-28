@@ -18,6 +18,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Fixed
 
+- Poly Edit hides occluded crease lines. Smooth Preview traces the original polygon edges on the subdivided surface. [#633](https://github.com/crisprintsstuff/OxyBrush/issues/633)
 - OxyRemesh rejects field results that close around only part of a connected sculpt. Low face targets can use a reduced voxel fallback that preserves the full shape, paint, and mask.
 - Line Split inserts edges along Rectangle, Lasso, Circle, Ellipse, and Curve cuts. [#660](https://github.com/crisprintsstuff/OxyBrush/issues/660)
 - The Fur panel labels the default growth region **Visible faces** to match how it respects face visibility.
