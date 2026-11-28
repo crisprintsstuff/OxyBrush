@@ -86,6 +86,13 @@ working, and the next Poly Edit session picks up the sculpted positions.
 - **Hover** shows what you'd act on. The point, edge or face under the
   cursor highlights, and so does everything the current reach adds (the
   whole loop, group or region), before you click.
+- **Paint Groups** in Faces assigns one group to all polygons visited during
+  a click or drag. Starting with Alt held uses the first polygon's group.
+  Starting on a picked polygon includes the rest of the pick. Mirror adds
+  matching polygons. The stroke previews while dragging and writes the
+  groups on release as one undo step. A polygon with a hidden triangle
+  stays out of the stroke. The cage and its linked triangles receive the
+  same group without rebuilding the surface. [#634](https://github.com/crisprintsstuff/OxyBrush/issues/634)
 - **Each kind of element has its own current action.** Pointing at a face
   and dragging extrudes (say), and pointing at an edge and clicking inserts
   a loop, with no mode switch between them.
