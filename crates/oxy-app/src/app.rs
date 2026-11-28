@@ -1136,6 +1136,11 @@ impl App {
             } else {
                 (pane_cams[i], items.as_slice())
             };
+            if compare.is_none() {
+                for (key, limit) in self.fur_preview.draw_limits(i, camera, rect[3]) {
+                    g.viewport.set_instance_draw_limit(key, limit);
+                }
+            }
             view_settings.floor = compare_floor.unwrap_or_else(|| ed.floor_grid.then(|| ed.floor(camera)).flatten());
             g.viewport.set_reference_planes(
                 &g.device,
