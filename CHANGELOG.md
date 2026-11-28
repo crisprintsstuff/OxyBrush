@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Updater channels.** Choose Stable or Beta in Preferences → Updates. Beta checks the OxyBrush-Beta releases feed and reports when the feed is empty. [RFC 0002](docs/rfcs/0002-updates.md)
 - **Kelvin Grab modes.** Choose Grab, Bi-Scale Grab, or Tri-Scale Grab for progressively tighter pulls. Adaptive keeps the existing response and remains the default. Brush presets and editable strokes store the selected mode. [RFC 0043](docs/rfcs/0043-kelvin-brush-response.md)
 - **Project detail** and **Project onto…** respect the destination mask and can transfer vertex color from the sampled surface. Enable **Mesh > Transfer vertex color** to carry paint. [RFC 0051](docs/rfcs/0051-detail-reproject.md)
 - **Paint Groups in Poly Edit.** Click or brush across whole polygons to create a face group. Alt extends the starting group. Mirror and Undo work with the face action. [#634](https://github.com/crisprintsstuff/OxyBrush/issues/634)
