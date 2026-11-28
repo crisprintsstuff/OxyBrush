@@ -15117,6 +15117,9 @@ mod tests {
     fn grow_fur_is_undoable_and_preserves_roots_across_save_and_reopen() {
         let mut e = editor();
         use oxy_mesh::fur::Settings;
+        let mesh = &mut e.scene.active_mut().mesh;
+        let hidden: Vec<_> = (0..mesh.triangle_count()).map(|index| index % 2 == 0).collect();
+        mesh.set_hidden(hidden.clone());
         let settings = Settings { spacing: 0.15, ..Settings::for_span(2.0) };
         e.generate_fur(settings);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -15127,6 +15130,7 @@ mod tests {
         assert_eq!(e.scene.pieces.len(), 1);
         let coat = e.scene.active().fur.clone().expect("the worker grows a coat");
         assert!(!coat.roots.is_empty());
+        assert!(coat.roots.iter().all(|root| !hidden[root.triangle as usize]));
         e.undo();
         assert!(e.scene.active().fur.is_none());
         e.redo();
