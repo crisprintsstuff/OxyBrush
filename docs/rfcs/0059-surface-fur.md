@@ -1,6 +1,6 @@
 # RFC 0059 — Surface fur
 
-- **Status:** Viewport coats and guide combing implemented
+- **Status:** Viewport coats, guide combing, and adaptive preview density implemented
 - **Scope:** Short groomable coats on sculpt pieces.
 
 ## Workflow
@@ -55,12 +55,29 @@ The optional `FGR1` section stores the guide headings and strand weights
 with the coat. Binding indices refer to the saved root order, so the
 mesh's triangle packing during load leaves the groom intact.
 
+## Preview density
+
+Each viewport pane uses the projected strand spacing and width near the front
+of the coat to choose full, half, quarter, or eighth density. Each pane keeps
+at least 256 strands when the coat has that many. Each tier draws a prefix of the same
+seeded root order. A margin between entering and leaving a tier reduces
+flicker during zoom. The renderer keeps one instance buffer per coat and
+changes the draw count per pane. Camera motion leaves the root data, guide
+directions, and instance buffer intact.
+
+## Profiling
+
+A Linux software Vulkan run (Mesa llvmpipe) used a 327,680-triangle sphere
+with 20,000 strands and a 1152 × 720 viewport. At the same distant camera,
+the frame average across 96 samples fell from 109.6 ms at full density to
+89.3 ms with 2,500 strands. The groom took 194 ms to bind on the worker.
+A comb update averaged 1.0 ms, a full groomed transform rebuild 2.5 ms,
+and collecting the root bounds during that rebuild added 0.07 ms.
+
 ## Follow-up
 
-Profile grooming and viewport frame time on dense sculpts and add
-screen-space density tiers for distant coats. A later rebind can project
-edited guides onto a new surface. Printing calls for a separate bake
-that thickens and fuses tufts.
+A later rebind can project edited guides onto a new surface. Printing calls
+for a separate bake that thickens and fuses tufts.
 
 ## Acceptance
 
@@ -74,3 +91,5 @@ that thickens and fuses tufts.
 - A topology change pauses the old coat. Undo restores it with the surface.
 - Comb changes local guide headings and leaves the roots and sculpt geometry
   attached to the same surface. Undo, Redo, and reopening preserve the groom.
+- Zooming away reduces the number of drawn strands. Zooming back restores the
+  same coat, and split panes choose density independently.

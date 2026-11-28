@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- Fur previews draw fewer strands at a distance and restore full density when you zoom in. The project keeps the full groom. [RFC 0059](docs/rfcs/0059-surface-fur.md)
+
 ### Fixed
 
 - The Fur panel labels the default growth region **Visible faces** to match how it respects face visibility.

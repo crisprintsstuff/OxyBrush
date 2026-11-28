@@ -6,12 +6,15 @@ use glam::{Mat4, Vec2, Vec3};
 use oxy_doc::Piece;
 use oxy_history::Step;
 use oxy_mesh::fur::{Coat, Region, Settings};
-use oxy_mesh::{Mesh, RayHit};
+use oxy_mesh::{Aabb, Mesh, RayHit};
+use oxy_render::Camera;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 const STRAND_FLAG: u64 = 1 << 61;
 const INSTANCE_FLAG: u64 = 1 << 63;
+const MIN_PREVIEW_STRANDS: u32 = 256;
+const DENSITY_THRESHOLDS: [f32; 3] = [2.0, 1.0, 0.5];
 
 pub fn strand_host(id: u64) -> Option<u64> {
     (id >> 61 == 1).then_some(id & !STRAND_FLAG)
@@ -34,6 +37,17 @@ struct DrawCache {
     bound: bool,
     transforms: Arc<Vec<Mat4>>,
     generation: u64,
+    roots: Aabb,
+    // A pane keeps its previous tier to avoid flicker near a threshold.
+    tiers: [usize; 2],
+}
+
+fn density_tier(spacing_px: f32, previous: usize) -> usize {
+    DENSITY_THRESHOLDS
+        .iter()
+        .enumerate()
+        .take_while(|&(tier, threshold)| spacing_px < threshold * if tier < previous { 1.1 } else { 0.9 })
+        .count()
 }
 
 #[derive(Default)]
@@ -60,6 +74,8 @@ impl Preview {
                     .filter(|old| old.versions[0] == versions[0] && old.coat.topology == coat.topology)
                     .map_or_else(|| coat.fits(&host.mesh), |old| old.bound);
                 let transforms = if bound { coat.transforms(&host.mesh) } else { Vec::new() };
+                let roots = Aabb::from_points(transforms.iter().map(|m| m.w_axis.truncate()));
+                let tiers = old.map_or([0; 2], |cached| cached.tiers);
                 self.generation = self.generation.wrapping_add(1);
                 self.cache.insert(
                     host.id,
@@ -69,6 +85,8 @@ impl Preview {
                         bound,
                         transforms: Arc::new(transforms),
                         generation: self.generation,
+                        roots,
+                        tiers,
                     },
                 );
             }
@@ -84,6 +102,27 @@ impl Preview {
             }
         }
         draws
+    }
+
+    pub fn draw_limits(&mut self, pane: usize, camera: &Camera, height_px: f32) -> impl Iterator<Item = (u64, u32)> {
+        let forward = camera.forward();
+        self.cache.iter_mut().filter_map(move |(&host, cached)| {
+            let count = cached.transforms.len() as u32;
+            if count == 0 {
+                return None;
+            }
+            let settings = cached.coat.settings;
+            // Use the near side of the coat so a large foreground patch
+            // retains detail even when the middle of the piece is distant.
+            let radius = 0.5 * cached.roots.extent().length() + 1.4 * settings.length;
+            let near = cached.roots.center() - forward * radius;
+            let spacing_px = settings.spacing.max(2.0 * settings.width) / camera.world_per_pixel(near, height_px);
+            let tier = &mut cached.tiers[pane];
+            *tier = density_tier(spacing_px, *tier);
+            // Scatter emits roots in a seeded, area-weighted order. Prefixes
+            // of that order keep the same strands across zoom transitions.
+            Some((INSTANCE_FLAG | host, count.div_ceil(1 << *tier).max(MIN_PREVIEW_STRANDS).min(count)))
+        })
     }
 }
 
@@ -371,4 +410,52 @@ pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
         }
     });
     ui.data_mut(|data| data.insert_temp(key, (stored, draft)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn density_thresholds_have_hysteresis() {
+        assert_eq!(density_tier(2.3, 3), 0);
+        assert_eq!(density_tier(2.0, 0), 0);
+        assert_eq!(density_tier(1.7, 0), 1);
+        assert_eq!(density_tier(2.0, 1), 1);
+        assert_eq!(density_tier(0.8, 1), 2);
+        assert_eq!(density_tier(0.4, 2), 3);
+    }
+
+    #[test]
+    fn pane_density_reuses_the_full_coat_through_zoom_and_visibility_changes() {
+        let mesh = Mesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]);
+        let mut host = Piece::new("Coat", mesh);
+        let settings = Settings { spacing: 0.01, width: 0.001, length: 0.01, ..Settings::for_span(1.0) };
+        host.fur = Some(Arc::new(Coat::generate(&host.mesh.to_data(), settings)));
+        let mut preview = Preview::default();
+        let full = preview.draws(&[&host]).pop().unwrap();
+        let count = full.transforms.len() as u32;
+        assert!(count > MIN_PREVIEW_STRANDS);
+        for orthographic in [false, true] {
+            let near = Camera { orthographic, ..Camera::default() };
+            let far = Camera { distance: 40.0, ..near };
+            for (pane, camera, expected) in [
+                (0, &near, count),
+                (1, &far, count.div_ceil(8).max(MIN_PREVIEW_STRANDS)),
+                (0, &near, count),
+                (1, &near, count),
+            ] {
+                assert_eq!(preview.draw_limits(pane, camera, 600.0).next(), Some((full.key, expected)));
+            }
+        }
+        let next = preview.draws(&[&host]).pop().unwrap();
+        assert_eq!(next.generation, full.generation);
+        assert!(Arc::ptr_eq(&next.transforms, &full.transforms));
+
+        host.mesh.set_hidden(vec![true]);
+        assert!(preview.draws(&[&host]).is_empty());
+        assert!(preview.draw_limits(0, &Camera::default(), 600.0).next().is_none());
+        host.mesh.set_hidden(vec![false]);
+        assert_eq!(preview.draws(&[&host])[0].transforms.as_slice(), full.transforms.as_slice());
+    }
 }

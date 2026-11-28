@@ -464,6 +464,13 @@ struct InstanceSet {
     buffer: wgpu::Buffer,
     capacity: u32,
     count: u32,
+    draw_limit: u32,
+}
+
+impl InstanceSet {
+    fn draw_count(&self) -> u32 {
+        self.count.min(self.draw_limit)
+    }
 }
 
 /// One bounded draw call partition of an index buffer and its face colors bind group.
@@ -1232,13 +1239,21 @@ impl ViewportRenderer {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            self.instance_sets.insert(key, InstanceSet { buffer, capacity, count: 0 });
+            self.instance_sets.insert(key, InstanceSet { buffer, capacity, count: 0, draw_limit: u32::MAX });
         }
         let set = self.instance_sets.get_mut(&key).expect("made above");
         if !data.is_empty() {
             queue.write_buffer(&set.buffer, 0, bytemuck::cast_slice(&data));
         }
         set.count = count;
+    }
+
+    /// Draw at most this many of the uploaded instances. The limit applies
+    /// to later passes until it is updated, and needs no buffer upload.
+    pub fn set_instance_draw_limit(&mut self, key: u64, limit: u32) {
+        if let Some(set) = self.instance_sets.get_mut(&key) {
+            set.draw_limit = limit;
+        }
     }
 
     /// Drop instance sets whose key isn't `alive`.
@@ -1260,7 +1275,7 @@ impl ViewportRenderer {
     ) -> Option<u32> {
         let set = match item.instances {
             None => None,
-            Some(key) => Some(self.instance_sets.get(&key).filter(|s| s.count > 0)?),
+            Some(key) => Some(self.instance_sets.get(&key).filter(|s| s.draw_count() > 0)?),
         };
         let want = set.is_some();
         if *current != Some(want) {
@@ -1270,7 +1285,7 @@ impl ViewportRenderer {
         match set {
             Some(s) => {
                 pass.set_vertex_buffer(1, s.buffer.slice(..));
-                Some(s.count)
+                Some(s.draw_count())
             }
             None => Some(1),
         }
