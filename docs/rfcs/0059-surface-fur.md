@@ -1,6 +1,6 @@
 # RFC 0059 — Surface fur
 
-- **Status:** Viewport coats, guide combing, and adaptive preview density implemented
+- **Status:** Viewport coats, guide combing, adaptive preview density, and coat rebinding implemented
 - **Scope:** Short groomable coats on sculpt pieces.
 
 ## Workflow
@@ -17,9 +17,9 @@ to record one undo step. Escape cancels a drag or leaves Comb when idle.
 
 The piece owns its coat. Roots follow position edits and appear only on visible
 faces. Save and reopen the project to continue with the same roots. After a
-topology change the coat stays saved and the preview pauses. Restore the
-original topology with Undo, or choose **Grow fur** to bind a new coat.
-The first slice grows fur on single-level sculpt meshes.
+topology change the coat stays saved and the preview pauses. Use **Rebind coat**
+to transfer the saved groom to the new mesh, **Grow fur** for a fresh coat, or
+Undo to restore the original mesh. Fur is available on single-level sculpt meshes.
 
 ## Surface binding and preview
 
@@ -74,10 +74,23 @@ the frame average across 96 samples fell from 109.6 ms at full density to
 A comb update averaged 1.0 ms, a full groomed transform rebuild 2.5 ms,
 and collecting the root bounds during that rebuild added 0.07 ms.
 
+## Rebind after topology changes
+
+Before replacing the coat's mesh, record one position and normal per root
+and the world-space heading for each guide root. A paused coat keeps these
+samples in the optional `FRB1` project section. Older readers can skip it.
+A coat saved while already paused before this feature has no transfer samples.
+
+**Rebind coat** projects roots along their saved normals on a worker. Candidate
+faces must be nearby, face the same way, and belong to the coat's saved region.
+The transfer keeps each matched strand's random key and rotates the guide
+headings into the new surface planes. It reports how many roots transferred.
+If none match, the existing coat stays paused. Undo restores the paused coat
+in one step, and the groom and its topology can be restored separately.
+
 ## Follow-up
 
-A later rebind can project edited guides onto a new surface. Printing calls
-for a separate bake that thickens and fuses tufts.
+Printing calls for a separate bake that thickens and fuses tufts.
 
 ## Acceptance
 
@@ -89,6 +102,8 @@ for a separate bake that thickens and fuses tufts.
 - Saving and reopening preserves root placement after the mesh has been
   sculpted and packed into chunks again.
 - A topology change pauses the old coat. Undo restores it with the surface.
+- Remesh, save, and reopen a piece with a groomed coat. Rebind it and check
+  that the groom returns. Undo and Redo switch between paused and rebound.
 - Comb changes local guide headings and leaves the roots and sculpt geometry
   attached to the same surface. Undo, Redo, and reopening preserve the groom.
 - Zooming away reduces the number of drawn strands. Zooming back restores the

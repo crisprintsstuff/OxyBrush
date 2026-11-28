@@ -1161,6 +1161,7 @@ pub enum JobResult {
     Fur {
         coat: Arc<oxy_mesh::fur::Coat>,
         source: [u64; 3],
+        rebind: Option<Arc<oxy_mesh::fur::Coat>>,
     },
     FurGuides {
         groom: oxy_mesh::fur::Groom,
@@ -3434,7 +3435,12 @@ impl Editor {
         // ownership of the other.
         let for_last = hold.is_some().then(|| recipe.clone()).flatten();
         match dyn_topo {
-            Some(d) if d.changed => self.history.record_topology(d.label, d.piece, d.before, None),
+            Some(d) if d.changed => {
+                if let Some(piece) = self.scene.get_mut(d.piece) {
+                    piece.preserve_fur_source(&d.before);
+                }
+                self.history.record_topology(d.label, d.piece, d.before, None);
+            }
             _ => {
                 self.history.commit();
                 if self.history.revision() != before {
@@ -8367,7 +8373,7 @@ impl Editor {
         self.pointer_up();
         let piece = self.scene.active_mut();
         let id = piece.id;
-        let prev = std::mem::replace(&mut piece.mesh, mesh);
+        let prev = piece.replace_mesh(mesh);
         let prev_levels = piece.multires.take();
         self.history.record_topology(label, id, prev, prev_levels);
     }
@@ -8512,7 +8518,7 @@ impl Editor {
             Some(data) => {
                 let mesh = Mesh::from_data(data);
                 mr.bind(&mesh);
-                std::mem::replace(&mut piece.mesh, mesh)
+                piece.replace_mesh(mesh)
             }
             None => piece.mesh.clone(),
         };
@@ -8699,7 +8705,7 @@ impl Editor {
     ) -> String {
         let piece = &mut doc.scene.pieces[index];
         let (active, count, triangles) = (multires.active() + 1, multires.level_count(), mesh.triangle_count());
-        let prev_mesh = std::mem::replace(&mut piece.mesh, mesh);
+        let prev_mesh = piece.replace_mesh(mesh);
         let prev_levels = piece.multires.replace(multires);
         doc.history.record_topology(label, piece.id, prev_mesh, prev_levels);
         format!("{label}: level {active} of {count}, {triangles} triangles")
@@ -9682,7 +9688,7 @@ impl Editor {
                 }
                 let level = multires.as_ref().map(|m| (m.active(), m.level_count()));
                 let tris = mesh.triangle_count();
-                let prev_mesh = std::mem::replace(&mut piece.mesh, mesh);
+                let prev_mesh = piece.replace_mesh(mesh);
                 piece.multires = multires;
                 doc.history.record_topology(&job.label, job.target, prev_mesh, previous);
                 if let Some((_, _, records)) = strokes
@@ -9743,18 +9749,26 @@ impl Editor {
                 piece.fur = Some(Arc::new(updated));
                 "Drag on the surface to comb the coat".into()
             }
-            Ok(JobResult::Fur { coat, source }) => {
+            Ok(JobResult::Fur { coat, source, rebind }) => {
                 let doc = &mut self.documents[doc_idx];
                 let Some(piece) = doc.scene.get_mut(job.target) else {
-                    return "Fur generation cancelled because the piece was removed".into();
+                    return format!("{} cancelled because the piece was removed", job.label);
                 };
-                if crate::fur::versions(&piece.mesh) != source {
-                    return "Fur generation cancelled because the surface changed".into();
+                if crate::fur::versions(&piece.mesh) != source || piece.multires.is_some() {
+                    return format!("{} cancelled because the surface changed", job.label);
+                }
+                if let Some(before) = &rebind
+                    && !piece.fur.as_ref().is_some_and(|current| Arc::ptr_eq(current, before))
+                {
+                    return "Fur rebind cancelled because the coat changed".into();
                 }
                 let strands = coat.roots.len();
                 let previous = piece.fur.replace(coat);
-                doc.history.record("Grow fur coat", Step::Fur { piece: piece.id, previous });
-                format!("Grew a fur coat with {strands} strands")
+                doc.history.record(&job.label, Step::Fur { piece: piece.id, previous });
+                match rebind {
+                    Some(before) => format!("Rebound {strands} of {} strands", before.roots.len()),
+                    None => format!("Grew a fur coat with {strands} strands"),
+                }
             }
             Ok(JobResult::MadeReal(name, mesh, copies)) => {
                 let doc = &mut self.documents[doc_idx];
@@ -9851,7 +9865,7 @@ impl Editor {
                 }
                 let target_index = doc.scene.index_of(job.target).unwrap_or(target_index);
                 let target_piece = &mut doc.scene.pieces[target_index];
-                let prev = std::mem::replace(&mut target_piece.mesh, mesh);
+                let prev = target_piece.replace_mesh(mesh);
                 let prev_levels = target_piece.multires.take();
                 steps.push(Step::Topology { piece: job.target, previous: prev, previous_multires: prev_levels });
                 doc.scene.set_active(target_index);
@@ -9868,7 +9882,7 @@ impl Editor {
                     return "Import repair cancelled because the piece changed".into();
                 }
                 if let Some(mesh) = repair.mesh {
-                    let previous = std::mem::replace(&mut piece.mesh, mesh);
+                    let previous = piece.replace_mesh(mesh);
                     doc.history.record_topology(&job.label, id, previous, None);
                 }
                 if let Some(finding) = doc.import_findings.iter_mut().find(|finding| finding.matches(id)) {
@@ -10030,7 +10044,7 @@ impl Editor {
 
         let piece = self.scene.active_mut();
         let id = piece.id;
-        let prev_mesh = std::mem::replace(&mut piece.mesh, new_mesh);
+        let prev_mesh = piece.replace_mesh(new_mesh);
         let prev_multires = piece.multires.take();
         self.history.record_topology("Duplicate geometry", id, prev_mesh, prev_multires);
         self.forget_followed_pivot();
@@ -10111,7 +10125,7 @@ impl Editor {
 
         let piece = self.scene.active_mut();
         let id = piece.id;
-        let prev_mesh = std::mem::replace(&mut piece.mesh, new_mesh);
+        let prev_mesh = piece.replace_mesh(new_mesh);
         let prev_multires = piece.multires.take();
         self.history.record_topology(format!("Insert {}", shape.label()), id, prev_mesh, prev_multires);
         self.forget_followed_pivot();
@@ -15191,6 +15205,42 @@ mod tests {
         for (before, after) in before.iter().zip(after) {
             assert!((before.w_axis - after.w_axis).length() < 1e-5);
         }
+    }
+
+    #[test]
+    fn paused_fur_rebinds_after_remesh_save_and_reopen_and_undoes_once() {
+        use oxy_mesh::fur::{Coat, Settings};
+        let mut e = editor();
+        let mesh = &e.scene.active().mesh;
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
+        assert!(coat.comb(mesh, Vec3::new(-0.25, 0.0, 1.0), Vec3::new(0.25, 0.0, 1.0), Vec3::Z, 0.35, 1.0));
+        e.scene.active_mut().fur = Some(Arc::new(coat));
+        e.remesh_active();
+        wait_job(&mut e);
+        let paused = e.scene.active().fur.as_ref().unwrap();
+        assert!(!paused.fits(&e.scene.active().mesh));
+        assert!(paused.rebind_source.is_some());
+        let data = format::decode(&format::encode(&e.scene_data())).unwrap();
+        let mut reopened = editor();
+        reopened.scene = Scene::from_data(data).unwrap();
+        let piece = reopened.scene.active();
+        let paused = Arc::clone(piece.fur.as_ref().unwrap());
+        assert!(!paused.fits(&piece.mesh));
+        let triangles = piece.mesh.triangles.clone();
+        reopened.rebind_fur();
+        assert!(reopened.job.is_some());
+        wait_job(&mut reopened);
+        let piece = reopened.scene.active();
+        let rebound = piece.fur.as_ref().unwrap().clone();
+        assert!(rebound.fits(&piece.mesh), "{}", reopened.status);
+        assert!(rebound.groom.as_ref().unwrap().is_combed());
+        assert!(rebound.roots.len() >= paused.roots.len() * 9 / 10);
+        assert_eq!(piece.mesh.triangles, triangles);
+        reopened.undo();
+        assert_eq!(reopened.scene.active().fur.as_ref(), Some(&paused));
+        reopened.redo();
+        assert_eq!(reopened.scene.active().fur.as_ref(), Some(&rebound));
     }
 
     #[test]

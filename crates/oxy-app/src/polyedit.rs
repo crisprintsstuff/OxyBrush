@@ -2121,6 +2121,7 @@ impl Editor {
         self.poly_remember_pick_before_edit();
         let piece = &mut self.scene.pieces[i];
         piece.mesh.tighten_bounds();
+        piece.preserve_fur_source(&d.before_mesh);
         let id = piece.id;
         self.history.record_cage(format!("Poly Edit: {}", d.what), id, d.before_mesh, d.before_cage);
         self.status = if d.free.is_some() { d.what } else { format!("{} by {:+.3}", d.what, d.amount) };
@@ -2695,6 +2696,7 @@ impl Editor {
         self.poly_remember_pick_before_edit();
         let piece = &mut self.scene.pieces[i];
         piece.mesh = mesh;
+        piece.preserve_fur_source(&before_mesh);
         piece.cage = Some(cage);
         let id = piece.id;
         self.history.record_cage(label, id, before_mesh, before_cage);
@@ -2939,6 +2941,7 @@ impl Editor {
         };
         let p = &mut self.scene.pieces[i];
         p.mesh = mesh;
+        p.preserve_fur_source(&before_mesh);
         p.cage = Some(smooth);
         p.multires = None;
         self.history.record_cage("Subdivide (smooth)", id, before_mesh, before_cage);
