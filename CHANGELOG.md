@@ -7,6 +7,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 ### Fixed
 
 - The Fur panel labels the default growth region **Visible faces** to match how it respects face visibility.
+- OxyRemesh snaps the final mesh and transfers paint, masks, and face groups directly from the original sculpt. When a denser resample yields no usable field mesh, it retries against the original. A closed, connected sculpt can use a voxel fallback sized from the face target if the field solve still fails. Explicit quads survive saving and reopening the project.
 
 ## [4.2.1] - 2026-11-28
 
