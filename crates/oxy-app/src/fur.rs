@@ -297,7 +297,28 @@ impl Editor {
             if coat.roots.is_empty() {
                 return Err("The fur region has no visible surface".into());
             }
-            Ok(JobResult::Fur { coat: Arc::new(coat), source })
+            Ok(JobResult::Fur { coat: Arc::new(coat), source, rebind: None })
+        });
+    }
+
+    pub fn rebind_fur(&mut self) {
+        self.pointer_up();
+        let Some(piece) = self.scene.try_active() else { return };
+        let Some(coat) = &piece.fur else { return };
+        if piece.is_spheres() || piece.multires.is_some() || piece.link.is_some() || coat.fits(&piece.mesh) {
+            return;
+        }
+        if coat.rebind_source.is_none() {
+            self.status = "The paused coat has no saved surface to rebind from".into();
+            return;
+        }
+        let source = versions(&piece.mesh);
+        let mesh = piece.mesh.clone();
+        let previous = Arc::clone(coat);
+        self.start_job("Rebind fur coat".into(), Vec::new(), move || {
+            let coat =
+                previous.rebind(&mesh).ok_or("No strands could reach a nearby visible face in the coat's region")?;
+            Ok(JobResult::Fur { coat: Arc::new(coat), source, rebind: Some(previous) })
         });
     }
 
@@ -347,6 +368,7 @@ pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
         })
     });
     let count = piece.fur.as_ref().map_or(0, |coat| coat.roots.len());
+    let rebindable = coat_needs_binding && editable && piece.fur.as_ref().is_some_and(|c| c.rebind_source.is_some());
     ui.add_enabled_ui(!busy && editable, |ui| {
         let selected = match draft.region {
             Region::Whole => VISIBLE_FACES,
@@ -384,7 +406,11 @@ pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
         });
     });
     if coat_needs_binding {
-        ui.label("The saved coat is paused until its surface is restored or you grow it again.");
+        ui.label(if rebindable {
+            "The saved coat is paused. Rebind it to the current surface to keep its groom."
+        } else {
+            "The saved coat is paused until its surface is restored or you grow it again."
+        });
     } else if stored.is_some() {
         ui.label(format!("{count} strands"));
     }
@@ -401,7 +427,10 @@ pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
             ui.label("Drag on the surface to groom. Brush size and strength control the comb.");
         }
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        if rebindable && ui.add_enabled(!busy, egui::Button::new("Rebind coat")).clicked() {
+            ed.rebind_fur();
+        }
         if ui.add_enabled(!busy && editable, egui::Button::new("Grow fur")).clicked() {
             ed.generate_fur(draft);
         }

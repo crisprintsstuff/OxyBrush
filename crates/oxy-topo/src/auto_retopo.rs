@@ -16,7 +16,8 @@
 
 use crate::remesh::voxel_remesh_geometry;
 use glam::{Quat, Vec2, Vec3};
-use oxy_mesh::{Mesh, MeshData, WHITE};
+use oxy_mesh::{Aabb, Mesh, MeshData, WHITE};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 /// 4-RoSy / 4-PoSy for quad-dominant output.
@@ -96,6 +97,7 @@ pub enum AutoRetopoError {
     Empty,
     TooFewVertices,
     Degenerate,
+    IncompleteSurface,
     /// Face extraction produced disconnected islands instead of one surface (#551).
     Fragmented {
         components: usize,
@@ -113,6 +115,9 @@ impl std::fmt::Display for AutoRetopoError {
             AutoRetopoError::Empty => write!(f, "the piece has no triangles"),
             AutoRetopoError::TooFewVertices => write!(f, "need at least 4 vertices"),
             AutoRetopoError::Degenerate => write!(f, "could not build a retopo mesh from the fields"),
+            AutoRetopoError::IncompleteSurface => {
+                write!(f, "OxyRemesh covered only part of the sculpt; try Voxel remesh (Ctrl+R) or a higher face count")
+            }
             AutoRetopoError::Fragmented { components } => write!(
                 f,
                 "OxyRemesh built {components} disconnected pieces instead of one surface; try Voxel remesh (Ctrl+R) or a different face count"
@@ -165,6 +170,23 @@ pub fn auto_retopo(source: &Mesh, opts: AutoRetopoOptions) -> Result<Mesh, AutoR
 
     let min_tris = (opts.target_faces.max(64) / 8).max(32) as usize;
     let rho = (surface_area(mesh).max(1e-8) / face_budget).sqrt().max(1e-6);
+    let source_bounds = source.bounds();
+    let connected = OnceCell::new();
+    let single_source = || *connected.get_or_init(|| component_tri_sizes(source).0 == 1);
+    let check_coverage = |out: &Mesh| {
+        if input_watertight && !covers_source_bounds(source_bounds, out.bounds(), rho_target) && single_source() {
+            Err(AutoRetopoError::IncompleteSurface)
+        } else {
+            Ok(())
+        }
+    };
+    let sources = [source];
+    let projector = OnceCell::new();
+    let snap = |out: &mut Mesh| {
+        if opts.snap_to_surface {
+            projector.get_or_init(|| crate::SurfaceProjector::new(&sources)).project(out);
+        }
+    };
     let try_field = |mesh: &Mesh, rho: f32| {
         let mut out = keep_largest_component(extract_field_mesh(mesh, &opts, rho, input_watertight)?)?;
         if input_watertight && !crate::check_watertight(&out) {
@@ -176,6 +198,9 @@ pub fn auto_retopo(source: &Mesh, opts: AutoRetopoOptions) -> Result<Mesh, AutoR
         if out.triangle_count() < min_tris {
             return Err(AutoRetopoError::Degenerate);
         }
+        check_coverage(&out)?;
+        snap(&mut out);
+        check_coverage(&out)?;
         Ok(out)
     };
 
@@ -186,22 +211,29 @@ pub fn auto_retopo(source: &Mesh, opts: AutoRetopoOptions) -> Result<Mesh, AutoR
     });
     let mut out = match candidate {
         Ok(out) => out,
-        Err(error) if input_watertight && component_tri_sizes(source).0 == 1 => {
+        Err(error) if input_watertight && single_source() => {
             // Recover the entire original shape when the field covers only
             // fragments. Validate the voxel result before accepting it.
-            voxel_fallback(source, area, target, min_tris, opts.pure_quad).ok_or(error)?
+            let mut fallback = voxel_fallback(source, area, target, min_tris, opts.pure_quad).ok_or(error)?;
+            snap(&mut fallback);
+            check_coverage(&fallback)?;
+            fallback
         }
         Err(error) => return Err(error),
     };
     // Finalize the accepted surface from the original sculpt. Resampling and
     // sealing are geometry-only so they cannot blur paint or transfer it twice.
-    if opts.snap_to_surface {
-        crate::SurfaceProjector::new(&[source]).project(&mut out);
-    }
     if opts.transfer_attributes {
         crate::transfer_attributes(&[source], &mut out);
     }
     Ok(out)
+}
+
+/// A repaired field fragment can be watertight while omitting a large area of
+/// the sculpt. Allow for coarse sampling, but require both ends of each axis.
+fn covers_source_bounds(source: Aabb, candidate: Aabb, target_spacing: f32) -> bool {
+    let margin = (target_spacing * 0.5).min(source.extent().max_element() * 0.1);
+    (candidate.min - source.min).max_element() <= margin && (source.max - candidate.max).max_element() <= margin
 }
 
 fn voxel_fallback(source: &Mesh, area: f32, target: f32, min_tris: usize, pure_quad: bool) -> Option<Mesh> {
@@ -216,8 +248,12 @@ fn voxel_fallback(source: &Mesh, area: f32, target: f32, min_tris: usize, pure_q
     let max_faces = (target * 4.0).max(64.0) as usize;
     for resolution in [base, base * 3 / 2, base * 2].into_iter().filter(|&res| res <= 192) {
         let opts = crate::RemeshOptions { resolution, preserve_volume: true, ..Default::default() };
-        if let Ok(mesh) = voxel_remesh_geometry(&[source], opts)
-            && (min_faces..=max_faces).contains(&(mesh.triangle_count() * faces_per_triangle))
+        let Ok(mut mesh) = voxel_remesh_geometry(&[source], opts) else { continue };
+        let triangle_budget = max_faces / faces_per_triangle;
+        if mesh.triangle_count() > triangle_budget {
+            mesh = crate::decimate(&mesh, triangle_budget);
+        }
+        if (min_faces..=max_faces).contains(&(mesh.triangle_count() * faces_per_triangle))
             && crate::check_watertight(&mesh)
             && component_tri_sizes(&mesh).0 == 1
         {
@@ -2126,13 +2162,27 @@ mod tests {
     #[test]
     fn voxel_fallback_emits_quads_within_the_face_budget() {
         let source = primitives::icosphere(2, 1.0);
-        let out = voxel_fallback(&source, surface_area(&source), 1000.0, 125, true).expect("closed sphere fallback");
-        let (quads, triangles) = out.quad_and_triangle_counts();
-        assert!((125..=4000).contains(&quads));
-        assert_eq!(triangles, 0);
-        assert_eq!(out.known_polygons().unwrap().0.len(), quads);
-        assert!(crate::check_watertight(&out));
-        assert_eq!(connected_components(&out), 1);
+        for target in [250, 1000] {
+            let min_tris = (target / 8).max(32);
+            let out = voxel_fallback(&source, surface_area(&source), target as f32, min_tris, true)
+                .expect("closed sphere fallback");
+            let (quads, triangles) = out.quad_and_triangle_counts();
+            assert!((min_tris.div_ceil(2)..=4 * target).contains(&quads));
+            assert_eq!(triangles, 0);
+            assert_eq!(out.known_polygons().unwrap().0.len(), quads);
+            assert!(crate::check_watertight(&out));
+            assert_eq!(connected_components(&out), 1);
+            assert!(covers_source_bounds(source.bounds(), out.bounds(), 0.4));
+        }
+    }
+
+    #[test]
+    fn a_watertight_fragment_does_not_cover_the_source_bounds() {
+        let source = primitives::icosphere(2, 1.0);
+        let mut fragment = primitives::icosphere(2, 0.5);
+        fragment.replace_positions(fragment.positions.iter().map(|&p| p - Vec3::Y * 0.5).collect());
+        assert!(crate::check_watertight(&fragment));
+        assert!(!covers_source_bounds(source.bounds(), fragment.bounds(), 0.4));
     }
 
     #[test]
@@ -2144,7 +2194,7 @@ mod tests {
                 mesh.mask[v] = 1.0;
             }
         }
-        let result = auto_retopo(
+        let out = auto_retopo(
             &mesh,
             AutoRetopoOptions {
                 target_faces: 250,
@@ -2155,11 +2205,13 @@ mod tests {
                 resample: false,
                 ..Default::default()
             },
-        );
-        if let Ok(out) = result {
-            assert!(out.color.iter().any(|c| c.x > 0.5 && c.y < 0.5));
-            assert!(out.mask.iter().any(|&m| m > 0.25));
-        }
+        )
+        .expect("a closed painted sphere can use the voxel fallback");
+        assert!(covers_source_bounds(mesh.bounds(), out.bounds(), 0.45));
+        assert!(out.color.iter().any(|c| c.x > 0.5 && c.y < 0.5));
+        assert!(out.color.iter().any(|c| c.x > 0.5 && c.y > 0.9));
+        assert!(out.mask.iter().any(|&m| m > 0.25));
+        assert!(out.mask.iter().any(|&m| m < 0.1));
     }
 
     #[test]

@@ -4,12 +4,17 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Rebind coat** transfers a paused fur coat and its groom after remeshing. The saved project keeps the transfer source so you can rebind after reopening. [RFC 0059](docs/rfcs/0059-surface-fur.md)
+
 ### Changed
 
 - Fur previews draw fewer strands at a distance and restore full density when you zoom in. The project keeps the full groom. [RFC 0059](docs/rfcs/0059-surface-fur.md)
 
 ### Fixed
 
+- OxyRemesh rejects field results that close around only part of a connected sculpt. Low face targets can use a reduced voxel fallback that preserves the full shape, paint, and mask.
 - Line Split inserts edges along Rectangle, Lasso, Circle, Ellipse, and Curve cuts. [#660](https://github.com/crisprintsstuff/OxyBrush/issues/660)
 - The Fur panel labels the default growth region **Visible faces** to match how it respects face visibility.
 - OxyRemesh snaps the final mesh and transfers paint, masks, and face groups directly from the original sculpt. When a denser resample yields no usable field mesh, it retries against the original. A closed, connected sculpt can use a voxel fallback sized from the face target if the field solve still fails. Explicit quads survive saving and reopening the project.
