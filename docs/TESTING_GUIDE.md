@@ -54,6 +54,10 @@ Grow a dense coat, comb a section, and zoom out and back in. Verify the same
 groom returns at the original zoom and the count in **Materials > Fur** stays
 steady. In split view, zoom one pane out while the other stays close.
 
+Remesh the groomed piece and save and reopen it while the coat is paused.
+Click **Rebind coat** and check the comb direction. Undo should pause the
+coat again, and Redo should restore it.
+
 ## 4.2.0 smoke test
 
 1. **OxyMorph (Beta).** Fork B from a piece and open **Compare A / Mix / B**. Sculpt in each outer pane and paint **Keep A** and **Keep B** in the center. Move the mix slider and check that pinned areas stay with their variant. Save with the panel open and reopen to check that the session resumes.
