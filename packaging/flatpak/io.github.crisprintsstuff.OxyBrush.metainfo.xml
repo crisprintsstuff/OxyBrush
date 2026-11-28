@@ -52,6 +52,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.2.2" date="2026-11-28" type="stable">
+      <description>
+        <p>Choose Stable or Beta updates, and shape broader or tighter pulls with Kelvin Grab modes.</p>
+        <p>Rebind a groom after remeshing and bake fur into solid, exportable tufts.</p>
+        <p>Improves OxyRemesh, transfers vertex paint in Project Detail, and adds Paint Groups in Poly Edit.</p>
+      </description>
+    </release>
     <release version="4.2.1" date="2026-11-28" type="stable">
       <description>
         <p>Grow and comb fur previews on a sculpt, and save the groom with the project.</p>

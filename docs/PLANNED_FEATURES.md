@@ -2,7 +2,7 @@
 
 A look ahead for testers. Nothing here is promised or dated: plans change as
 we learn from you. The newest release is
-[4.2.1](releases/v4.2.1.md).
+[4.2.2](releases/v4.2.2.md).
 The detailed engineering plan is in the [roadmap](ROADMAP.md).
 
 Tell us what you think, and what you'd want first, on
@@ -109,6 +109,8 @@ The full design is in [RFC 0017](rfcs/0017-living-strokes.md).
 - **More from the Blender bridge**, and more tools for local AI agents.
 
 ## Recently shipped (for context)
+
+- **4.2.2.** Stable and Beta updater channels, Kelvin Grab locality modes, fur print baking and rebinding, plus improvements to OxyRemesh, Project Detail, and Poly Edit. [Release notes](releases/v4.2.2.md)
 
 - **4.2.1.** Surface fur and combing, dockable menus, screenshot export, and dedicated selection shapes. [Release notes](releases/v4.2.1.md)
 
