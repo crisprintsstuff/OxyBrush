@@ -499,17 +499,21 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
                     p.add(Shape::ellipse_stroke(ctr, vec2(0.77, 0.44) * r, s));
                 }
                 Lasso => {
-                    p.add(Shape::closed_line(
-                        polygon(&[
-                            (-0.75, 0.3),
-                            (-0.46, -0.55),
-                            (0.2, -0.65),
-                            (0.74, -0.2),
-                            (0.55, 0.57),
-                            (-0.15, 0.48),
-                        ]),
-                        s,
-                    ));
+                    let point = |x, y| ctr + vec2(x, y) * r;
+                    let knot = point(0.33, 0.28);
+                    let bend = point(-0.72, -0.03);
+                    for points in [
+                        [knot, point(1.24, -0.32), point(-0.39, -1.03), bend],
+                        [bend, point(-1.03, 0.65), point(-0.12, 0.62), knot],
+                        [knot, point(0.4, 0.53), point(0.57, 0.38), point(0.75, 0.74)],
+                    ] {
+                        p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                            points,
+                            false,
+                            Color32::TRANSPARENT,
+                            s,
+                        ));
+                    }
                 }
                 Curve => {
                     let pts = polygon(&[(-0.75, 0.5), (-0.25, -0.5), (0.29, 0.2), (0.72, -0.38)]);

@@ -222,7 +222,7 @@ commands! {
     Strength => "Brush strength", "- and =", "How strong each dab is.";
     Raise => "Raise", "", "Brushes add clay. Hold Alt to carve for one stroke.";
     Carve => "Carve", "", "Brushes remove clay. Hold Alt to raise for one stroke.";
-    Lasso => "Selection shape", "L", "Switch the selection shape: rectangle, lasso, circle, ellipse, curve.";
+    Lasso => "Selection shape", "L", "Cycle the active tool’s selection shape. Paint Groups also offers Freehand.";
     MaskGroup => "Mask face group", "Ctrl+M", "Mask the face group under the pointer.";
     QuickMenu => "Quick menu", "Q", "Hold Q, or right-click the view, for size, strength, focal shift and Raise or Carve next to the cursor.";
     ClearGroups => "Clear groups", "", "Put every face back in the same group.";

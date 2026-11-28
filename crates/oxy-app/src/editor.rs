@@ -813,6 +813,11 @@ pub enum SelectAction {
     #[default]
     Mask,
     Unmask,
+    /// Change face groups on the starting piece. Alt picks an existing group.
+    PaintGroup {
+        piece: u64,
+        group: Option<u32>,
+    },
 }
 
 pub enum Drag {
@@ -1349,6 +1354,8 @@ pub struct Editor {
     pub pressure_shape_size: [f32; 4],
     /// The shape masking and visibility selections draw.
     pub selection_shape: SelectShape,
+    /// None uses the ordinary Paint Groups brush stroke.
+    pub group_paint_shape: Option<SelectShape>,
     /// Cutter shape for Plane Clip / Line Split / Cut Away (#492). Defaults
     /// to Curve (the two-point cutting line); closed shapes flatten, group
     /// or trim the region they enclose.
@@ -1796,6 +1803,7 @@ impl Default for Editor {
             pressure_shape: LINEAR_PRESSURE_SHAPE,
             pressure_shape_size: LINEAR_PRESSURE_SHAPE,
             selection_shape: SelectShape::Rectangle,
+            group_paint_shape: None,
             cut_shape: CutterShape::Line,
             select_curve: None,
             request_load_alpha: false,
@@ -3023,9 +3031,10 @@ impl Editor {
             }
             return;
         }
-        let (kind, _invert) = self.effective_brush();
+        let (kind, invert) = self.effective_brush();
         if comparison
             && (kind.is_curve_cut()
+                || (kind == BrushKind::PaintGroups && self.group_paint_shape.is_some())
                 || matches!(kind, BrushKind::InsertPrimitive | BrushKind::Tube | BrushKind::CurveMove))
         {
             self.status = "Turn off OxyMorph comparison to use this tool".into();
@@ -3166,10 +3175,22 @@ impl Editor {
             return;
         }
 
-        if active_hit.is_some() && self.job_blocks_active() {
+        let group_shape = self.group_paint_shape.filter(|_| kind == BrushKind::PaintGroups);
+        let draw_group_shape = group_shape.filter(|_| {
+            active_visible
+                && (active_hit.is_some()
+                    || (!invert && self.keymap.nav_action(NavButton::Left, self.active_modifiers()).is_none()))
+        });
+        if (active_hit.is_some() || draw_group_shape.is_some()) && self.job_blocks_active() {
             let label = self.job.as_ref().map_or(String::new(), |j| j.label.clone());
             self.status = format!("Wait for \"{label}\" to finish before editing this piece");
             self.drag = Drag::Orbit;
+            return;
+        }
+        if let Some(shape) = draw_group_shape {
+            let group =
+                active_hit.filter(|_| invert).map(|hit| self.scene.active().mesh.groups()[hit.triangle as usize]);
+            self.start_group_selection(p, shape, group);
             return;
         }
         if let Some(hit) = active_hit {
@@ -3178,7 +3199,7 @@ impl Editor {
             self.drag = self.drag_for_nav(Some(action), PointerButton::Primary);
         } else if self.keymap.mask_empty == keymap::MaskEmpty::Box && m.alt {
             self.drag = Drag::Pan;
-        } else if self.stroke_from_empty && active_visible && !self.job_blocks_active() {
+        } else if self.stroke_from_empty && group_shape.is_none() && active_visible && !self.job_blocks_active() {
             // The stroke starts once the pointer reaches the model.
             self.drag = Drag::PendingStroke;
         } else {
@@ -5339,13 +5360,21 @@ impl Editor {
                 // A click on empty space inverts the mask (with no mask,
                 // that masks everything).
                 (SelectAction::Mask | SelectAction::Unmask, _) => self.invert_mask(),
+                (SelectAction::PaintGroup { .. }, _) => {}
             }
             return;
         }
         let origin = Vec2::new(self.canvas[0], self.canvas[1]);
         let local: Vec<Vec2> = points.iter().map(|p| *p - origin).collect();
         let poly = crate::select_shapes::select_outline(shape, &local);
-        self.select_region(action, move |s| point_in_polygon(s, &poly), outside, true);
+        let min = poly.iter().copied().reduce(Vec2::min).unwrap_or_default();
+        let max = poly.iter().copied().reduce(Vec2::max).unwrap_or_default();
+        self.select_region(
+            action,
+            move |s| s.cmpge(min).all() && s.cmple(max).all() && point_in_polygon(s, &poly),
+            outside,
+            true,
+        );
     }
 
     /// Apply a masking or visibility selection: `inside` says whether a
@@ -5356,14 +5385,15 @@ impl Editor {
     pub(crate) fn select_region(
         &mut self,
         action: SelectAction,
-        inside: impl Fn(Vec2) -> bool + Clone,
+        inside: impl Fn(Vec2) -> bool + Sync,
         outside: bool,
         empty_special: bool,
     ) {
         let camera = self.camera;
         let size = self.canvas_size();
-        let inside = move |p: Vec3| camera.project(p, size).is_some_and(&inside);
+        let projected = |p: Vec3| camera.project(p, size).is_some_and(&inside);
         match action {
+            SelectAction::PaintGroup { piece, group } => self.paint_group_region(piece, group, inside),
             SelectAction::Mask | SelectAction::Unmask => {
                 // Masking follows symmetry like a stroke: a vertex is picked
                 // when it or any of its mirror or radial copies is inside.
@@ -5372,7 +5402,7 @@ impl Editor {
                 // mirrored box.
                 let center = self.symmetry_center();
                 let transforms = self.symmetry.transforms();
-                let inside = move |p: Vec3| transforms.iter().any(|t| inside(center + *t * (p - center))) != outside;
+                let inside = move |p: Vec3| transforms.iter().any(|t| projected(center + *t * (p - center))) != outside;
                 // A mask box drawn around none of the model clears the mask.
                 let mesh = &self.scene.active().mesh;
                 let any =
@@ -5405,11 +5435,10 @@ impl Editor {
                 // A box or lasso drawn around none of the visible model
                 // (dragged on empty space) inverts visibility (#329).
                 let mesh = &self.scene.active().mesh;
-                let any = mesh
-                    .triangles
-                    .iter()
-                    .zip(mesh.hidden())
-                    .any(|(t, &h)| !h && inside(t.iter().map(|&i| mesh.positions[i as usize]).sum::<Vec3>() / 3.0));
+                let any =
+                    mesh.triangles.iter().zip(mesh.hidden()).any(|(t, &h)| {
+                        !h && projected(t.iter().map(|&i| mesh.positions[i as usize]).sum::<Vec3>() / 3.0)
+                    });
                 if !any {
                     if empty_special {
                         self.edit_faces("Invert visibility", Mesh::invert_visibility);
@@ -5426,7 +5455,7 @@ impl Editor {
                         .zip(mesh.hidden())
                         .map(|(t, &h)| {
                             let c = t.iter().map(|&i| mesh.positions[i as usize]).sum::<Vec3>() / 3.0;
-                            let sel = inside(c);
+                            let sel = projected(c);
                             if action == SelectAction::ShowOnly { h || !sel } else { h || sel }
                         })
                         .collect();
@@ -10841,6 +10870,15 @@ impl Editor {
                     self.cut_shape = self.cut_shape.next();
                     self.select_curve = None;
                     self.status = format!("Cutter: {}", self.cut_shape.label().to_lowercase());
+                } else if self.brush_kind == BrushKind::PaintGroups {
+                    self.group_paint_shape = match self.group_paint_shape {
+                        None => Some(SelectShape::Rectangle),
+                        Some(SelectShape::Curve) => None,
+                        Some(shape) => Some(shape.next()),
+                    };
+                    self.select_curve = None;
+                    self.status =
+                        format!("Paint Groups: {}", self.group_paint_shape.map_or("Freehand", SelectShape::label));
                 } else {
                     self.selection_shape = self.selection_shape.next();
                     self.select_curve = None;
@@ -20115,6 +20153,85 @@ Connections: {
         assert_eq!(group_count(&e, 1), painted, "one undo step per stroke");
         e.undo();
         assert_eq!(group_count(&e, 0), tris);
+    }
+
+    #[test]
+    fn paint_groups_accepts_each_selection_shape_as_one_face_edit() {
+        let start = Vec2::new(420.0, 270.0);
+        let end = Vec2::new(475.0, 335.0);
+        for shape in SelectShape::ALL {
+            let mut e = editor();
+            e.symmetry.x = false;
+            e.front_faces_only = true;
+            e.brush_kind = BrushKind::PaintGroups;
+            e.group_paint_shape = Some(shape);
+            let mesh = &mut e.scene.active_mut().mesh;
+            let positions = mesh.positions.clone();
+            let hidden: Vec<_> = (0..mesh.triangle_count()).map(|i| i % 3 == 0).collect();
+            mesh.set_hidden(hidden.clone());
+            e.pointer = Some(start);
+            e.pointer_down(PointerButton::Primary);
+            if shape == SelectShape::Lasso {
+                e.pointer_moved(Vec2::new(end.x, start.y));
+                e.pointer_moved(end);
+                e.pointer_moved(Vec2::new(start.x, end.y));
+            } else {
+                e.pointer_moved(end);
+            }
+            e.pointer_up();
+
+            let mesh = &e.scene.active().mesh;
+            let painted = group_count(&e, 1);
+            assert!(painted > 0, "{shape:?}");
+            assert_eq!(mesh.positions, positions);
+            assert_eq!(mesh.hidden(), hidden);
+            for (i, (&group, &hidden)) in mesh.groups().iter().zip(&hidden).enumerate() {
+                if group == 1 {
+                    let [a, b, c] = mesh.triangles[i].map(|v| mesh.positions[v as usize]);
+                    let view_ray = (a + b + c) / 3.0 - e.camera.eye();
+                    assert!(!hidden && (b - a).cross(c - a).dot(view_ray) < 0.0);
+                }
+            }
+            assert!(e.view.show_groups);
+            assert_eq!(e.history.undo_labels().count(), 1);
+            e.undo();
+            assert_eq!(group_count(&e, 1), 0);
+            e.redo();
+            assert_eq!(group_count(&e, 1), painted);
+        }
+    }
+
+    #[test]
+    fn paint_groups_shape_grows_the_starting_group_and_mirrors_selection() {
+        let mut e = editor();
+        e.symmetry.x = true;
+        e.brush_kind = BrushKind::PaintGroups;
+        e.group_paint_shape = Some(SelectShape::Rectangle);
+        let from = Vec2::new(437.0, 267.0);
+        let to = Vec2::new(487.0, 333.0);
+        let (o, d) = e.camera.ray(from, e.canvas_size());
+        let mesh = &mut e.scene.active_mut().mesh;
+        let first = mesh.raycast(o, d).unwrap().triangle as usize;
+        let mut groups = mesh.groups().to_vec();
+        groups[first] = 7;
+        mesh.set_groups(groups);
+
+        e.modifiers.alt = true;
+        drag(&mut e, from, to);
+        assert!(group_count(&e, 7) > 1);
+        assert_eq!(group_count(&e, 8), 0);
+        let mesh = &e.scene.active().mesh;
+        let left = mesh
+            .triangles
+            .iter()
+            .zip(mesh.groups())
+            .any(|(t, &group)| group == 7 && t.iter().all(|&v| mesh.positions[v as usize].x < 0.0));
+        assert!(left, "the drag on the right also filled the mirrored left side");
+        e.undo();
+        assert_eq!(group_count(&e, 7), 1);
+        e.modifiers.alt = false;
+        drag(&mut e, Vec2::new(30.0, 30.0), Vec2::new(55.0, 55.0));
+        assert_eq!(e.history.undo_labels().count(), 0, "an empty region does nothing");
     }
 
     #[test]
