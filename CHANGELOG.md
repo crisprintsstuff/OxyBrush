@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Bake for print** fuses thick groomed tufts into a separate solid piece you can export as STL or 3MF. Undo restores the editable groomed source. [RFC 0059](docs/rfcs/0059-surface-fur.md)
 - **Rebind coat** transfers a paused fur coat and its groom after remeshing. The saved project keeps the transfer source so you can rebind after reopening. [RFC 0059](docs/rfcs/0059-surface-fur.md)
 
 ### Changed

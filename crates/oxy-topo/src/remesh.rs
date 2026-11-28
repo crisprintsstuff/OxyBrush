@@ -324,7 +324,11 @@ fn fold_shell(grid: &mut oxy_vdb::VdbFloatGrid, shell: Shell) {
 /// The union of `meshes` as one narrow-band level set. Without a shell,
 /// open meshes have their holes closed; with one, the band is wide enough
 /// for the wall.
-fn union_level_set(meshes: &[&Mesh], h: f32, shell: Option<Shell>) -> Result<oxy_vdb::VdbFloatGrid, RemeshError> {
+pub(crate) fn union_level_set(
+    meshes: &[&Mesh],
+    h: f32,
+    shell: Option<Shell>,
+) -> Result<oxy_vdb::VdbFloatGrid, RemeshError> {
     union_level_set_band(meshes, h, shell, 3.5)
 }
 
