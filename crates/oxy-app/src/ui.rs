@@ -13,7 +13,7 @@ use egui::{Color32, RichText, Stroke as EStroke, Ui};
 use glam::{Vec2, Vec3};
 use oxy_mesh::Mesh;
 use oxy_render::{BackgroundStyle, FOCAL_MM_MAX, FOCAL_MM_MIN, FOCAL_PRESETS_MM, MatcapPreset};
-use oxy_sculpt::{Axis, BrushKind, Falloff};
+use oxy_sculpt::{Axis, BrushKind, Falloff, KelvinGrabMode};
 
 /// Actions that need the platform layer (file dialogs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7584,6 +7584,28 @@ fn brush_section(ui: &mut Ui, ed: &mut Editor) {
                 ui.add(crate::widgets::Bar(egui::Slider::new(ed.gravity_mut(k), 0.0..=1.0).max_decimals(2))),
                 plain::GRAVITY,
             );
+            ui.end_row();
+        }
+        if ed.brush_kind == BrushKind::KelvinGrab {
+            ui.label("Grab mode");
+            let current = ed.kelvin_grab_mode(BrushKind::KelvinGrab);
+            let mut selected = current;
+            egui::ComboBox::from_id_salt("kelvin_grab_mode").selected_text(current.label()).show_ui(ui, |ui| {
+                for mode in KelvinGrabMode::ALL {
+                    let help = match mode {
+                        KelvinGrabMode::Adaptive => {
+                            "Localizes short pulls and broadens the response as the drag grows."
+                        }
+                        KelvinGrabMode::SingleScale => "Moves the broadest area around the contact.",
+                        KelvinGrabMode::BiScale => "Keeps more of the surrounding surface in place.",
+                        KelvinGrabMode::TriScale => "Concentrates the pull closest to the contact.",
+                    };
+                    tips::hover(ui.selectable_value(&mut selected, mode, mode.label()), help);
+                }
+            });
+            if selected != current {
+                ed.set_kelvin_grab_mode(selected);
+            }
             ui.end_row();
         }
         if ed.brush_kind == BrushKind::Grab {

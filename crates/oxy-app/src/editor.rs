@@ -3707,6 +3707,7 @@ impl Editor {
             pressure_radius: self.pressure_radius,
             front_faces_only: self.front_faces_only,
             accumulate: self.brush_accumulates(kind),
+            kelvin_grab_mode: self.kelvin_grab_mode(kind),
             smooth_paint: kind == BrushKind::Paint && self.brush_roles().shift,
             also_paint: self.brush_also_paints(kind),
             rgb_strength: self.brush_rgb_override(kind).filter(|_| self.brush_also_paints(kind)),
@@ -3821,6 +3822,7 @@ impl Editor {
             pressure_curves: self.brush_pressure_overrides(k),
             front_faces_only: self.front_faces_only,
             accumulate: self.brush_accumulates(k),
+            kelvin_grab_mode: self.kelvin_grab_mode(k),
             also_paint: self.brush_also_paints(k),
             rgb_strength: self.brush_rgb_override(k),
             paint_jitter: self.paint_jitter(k),
@@ -20764,6 +20766,44 @@ Connections: {
         assert_eq!(again.positions, mesh.positions);
         assert_eq!(again.color, mesh.color);
         assert_eq!(again.mask, mesh.mask);
+    }
+
+    #[test]
+    fn kelvin_grab_mode_survives_switching_brushes_and_reopening_preferences() {
+        use oxy_sculpt::{BrushPreset, KelvinGrabMode};
+
+        let mut e = with_living();
+        e.remember_brushes = true;
+        e.brush_kind = BrushKind::KelvinGrab;
+        e.sync_brush_look();
+        e.set_kelvin_grab_mode(KelvinGrabMode::TriScale);
+        let preset = BrushPreset::from_code(&e.capture_preset("Local grab").to_code()).unwrap();
+        assert_eq!(preset.kelvin_grab_mode, KelvinGrabMode::TriScale);
+        e.brush_kind = BrushKind::Draw;
+        e.sync_brush_look();
+
+        let prefs = crate::settings::Settings::from_text(&e.settings().to_text());
+        let mut restored = with_living();
+        // Restoring the split-view preference lays out the canvas from this rect.
+        restored.canvas_full = restored.canvas;
+        restored.apply_settings(&prefs);
+        restored.brush_kind = BrushKind::KelvinGrab;
+        restored.sync_brush_look();
+        assert_eq!(restored.kelvin_grab_mode(BrushKind::KelvinGrab), KelvinGrabMode::TriScale);
+        restored.apply_preset(&BrushPreset::new("Default", BrushKind::KelvinGrab));
+        assert_eq!(restored.kelvin_grab_mode(BrushKind::KelvinGrab), KelvinGrabMode::Adaptive);
+        restored.apply_preset(&preset);
+
+        restored.brush_radius_pt = 80.0;
+        assert!(restored.living.enabled);
+        let base = restored.scene.active().mesh.clone();
+        drag(&mut restored, Vec2::new(400.0, 280.0), Vec2::new(460.0, 340.0));
+        assert_ne!(restored.scene.active().mesh.positions, base.positions);
+        let recipe = restored.living.strokes.last().expect("a living stroke").recipe.as_ref().expect("a grab recipe");
+        assert_eq!(recipe.settings.kelvin_grab_mode, KelvinGrabMode::TriScale);
+        replay_matches(&restored, &base);
+        restored.undo();
+        assert_eq!(restored.scene.active().mesh.positions, base.positions);
     }
 
     #[test]
