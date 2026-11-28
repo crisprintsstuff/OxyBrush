@@ -5709,6 +5709,10 @@ fn mesh_actions(ui: &mut Ui, ed: &mut Editor, busy: bool) {
             }
         }
     });
+    tips::hover(
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut ed.project_detail_color, "Transfer vertex color")),
+        plain::PROJECT_COLOR,
+    );
     tips::menu(ui, "Boolean", plain::BOOLEAN_MENU, |ui| {
         let Some(active_id) = ed.scene.try_active().map(|p| p.id) else {
             ui.label(RichText::new("Needs a piece").weak());

@@ -35,8 +35,9 @@ pub enum MenuId {
     RedoScene,
     /// Boolean of the active piece with piece `.0`.
     Boolean(u64, oxy_topo::BooleanOp),
-    /// Project the active piece onto piece `.0` (RFC 0051 Phase 1).
+    /// Project the active piece onto piece `.0` (RFC 0051).
     ProjectOnto(u64),
+    ProjectDetailColor,
     /// Symmetrize along axis `.0` (0 X, 1 Y, 2 Z), keeping the positive side when `.1`.
     Symmetrize(usize, bool),
     Gizmo(crate::pose::GizmoMode),
@@ -361,6 +362,9 @@ fn mesh_menu(ed: &Editor, busy: bool) -> Vec<Node> {
         enabled: active.is_some() && !busy && !project_onto.is_empty(),
         items: project_onto,
     });
+    v.push(with(check(MenuId::ProjectDetailColor, "Transfer vertex color", ed.project_detail_color), |i| {
+        i.enabled = !busy;
+    }));
     let others: Vec<Node> = ed
         .scene
         .pieces
@@ -642,6 +646,7 @@ pub fn activate(ed: &mut Editor, ctx: &egui::Context, id: MenuId) -> Option<UiAc
         MenuId::RedoScene => ed.redo_scene(),
         MenuId::Boolean(piece, op) => ed.boolean_operation(piece, op),
         MenuId::ProjectOnto(piece) => ed.project_detail_onto(Some(piece)),
+        MenuId::ProjectDetailColor => ed.project_detail_color = !ed.project_detail_color,
         MenuId::Symmetrize(axis, keep_positive) => ed.symmetrize(axis, keep_positive),
         MenuId::Gizmo(m) => ed.toggle_gizmo(m),
         MenuId::SubdivisionQuads => ed.subdivision_scheme = oxy_mesh::multires::Scheme::CatmullClark,

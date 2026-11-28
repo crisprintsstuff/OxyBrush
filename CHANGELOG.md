@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Project detail** and **Project onto…** respect the destination mask and can transfer vertex color from the sampled surface. Enable **Mesh > Transfer vertex color** to carry paint. [RFC 0051](docs/rfcs/0051-detail-reproject.md)
 - **Paint Groups in Poly Edit.** Click or brush across whole polygons to create a face group. Alt extends the starting group. Mirror and Undo work with the face action. [#634](https://github.com/crisprintsstuff/OxyBrush/issues/634)
 - **Paint Groups selection shapes.** Choose Rectangle, Lasso, Circle, Ellipse, or Curve in the brush shelf to group faces. Freehand is the default. [#666](https://github.com/crisprintsstuff/OxyBrush/issues/666)
 - **Bake for print** fuses thick groomed tufts into a separate solid piece you can export as STL or 3MF. Undo restores the editable groomed source. [RFC 0059](docs/rfcs/0059-surface-fur.md)
