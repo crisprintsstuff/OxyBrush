@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-4.2.2-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-4.2.3-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -44,6 +44,12 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 4.2.3 smoke test
+
+1. **Windows installers.** Install the two editions to different folders. Check Start and Installed apps for separate entries. Run either installer again and check that it starts in the previous folder.
+2. **OxyMorph.** Project between aligned pieces with different tessellation. Paint pins, change A’s subdivision level, and project again. Turn on the appearance blends, save and reopen the project, then check that the GLB animation follows the pins.
+3. **Sculpting fixes.** Start a Lasso mask on the sculpt and in empty space. Alt+click overlapping pieces. Comb fur with mirror or radial symmetry, and try a small Scale Cover size and spacing.
 
 ## 4.2.2 smoke test
 
