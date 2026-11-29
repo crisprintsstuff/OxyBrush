@@ -10,6 +10,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Fixed
 
+- **Windows Setup.** Choose the installation folder in the wizard. Beta installers now use their own folder, shortcuts and uninstall entry so testers can install both editions side by side.
 - Start a Lasso mask on the model or in empty space. [#676](https://github.com/crisprintsstuff/OxyBrush/issues/676)
 - Fur combing follows the piece’s mirror and radial symmetry. [Beta #15](https://github.com/crisprintsstuff/OxyBrush-Beta/issues/15)
 - Alt+click selects the foreground piece when pieces overlap. [#675](https://github.com/crisprintsstuff/OxyBrush/issues/675)
