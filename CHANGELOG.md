@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **OxyMorph (Beta).** Project aligned variants with different topology and rebind after changing levels. Blend vertex paint and viewport materials, resume projected pairs from the project, and export a GLB with animated mix weights. Supports up to one million triangles per source. [RFC 0056](docs/rfcs/0056-sculpt-variants.md)
+
 ### Fixed
 
 - **Windows Setup.** Choose the installation folder in the wizard. Beta installers now use their own folder, shortcuts and uninstall entry so testers can install both editions side by side.
