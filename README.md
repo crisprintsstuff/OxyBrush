@@ -50,7 +50,7 @@ Get **[OxyBrush v4.2.2](https://github.com/crisprintsstuff/OxyBrush/releases/tag
 | Platform | File | How |
 |---|---|---|
 | **macOS 11+** (Apple Silicon and Intel) | `…-macos-universal.dmg` | Open it and drag OxyBrush to Applications. The app isn't notarized yet, so the first launch is blocked: open **System Settings > Privacy & Security** and click **Open Anyway** (macOS 14 or older: right-click the app > **Open**). |
-| **Windows 10/11** (64-bit) | `…-windows-x86_64-setup.exe` | Run it. Installs for your user without admin rights; adds a Start-menu entry, an uninstaller and `.oxb` file association. Windows warns about an unknown publisher (not code-signed yet): **More info → Run anyway**. |
+| **Windows 10/11** (64-bit) | `…-windows-x86_64-setup.exe` | Choose the install folder in Setup. Installs for your user without admin rights and adds a Start-menu entry, an uninstaller and an option to associate `.oxb` files. Windows warns about an unknown publisher (not code-signed yet): **More info → Run anyway**. |
 | Windows, portable | `…-windows-x86_64-portable.zip` | Unzip and run `oxybrush.exe`. |
 | **Linux** (Flatpak) | `…-linux-x86_64.flatpak` | `flatpak install --user OxyBrush-*.flatpak`, then launch from your app menu. Needs the Flathub remote for the runtime. |
 | Linux, portable | `…-linux-x86_64.tar.gz` | Unpack and run `./oxybrush`. Needs a Vulkan or OpenGL driver and glibc ≥ 2.35. |
