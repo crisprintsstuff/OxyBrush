@@ -1161,6 +1161,8 @@ pub struct ImportRead {
 
 /// What a background job produces for its target piece.
 pub enum JobResult {
+    MorphBind(crate::oxymorph::BindResult),
+    MorphExported(PathBuf),
     /// Surface instances made real (RFC 0022): the new piece's name, its
     /// mesh and how many copies it holds.
     MadeReal(String, Mesh, usize),
@@ -6833,6 +6835,9 @@ impl Editor {
 
     /// A readable name for a material key.
     pub fn material_name(&self, key: &str) -> String {
+        if key.starts_with(crate::oxymorph::MATCAP_MIX) {
+            return "OxyMorph matcap mix".into();
+        }
         if let Some(glass) = oxy_render::GlassMaterial::from_key(key) {
             return glass.label().to_owned();
         }
@@ -9696,6 +9701,8 @@ impl Editor {
     fn apply_job_result(&mut self, doc_idx: usize, job: Job, result: Result<JobResult, String>, secs: f32) -> String {
         let is_active = doc_idx == self.active_document;
         match result {
+            Ok(JobResult::MorphBind(binding)) => self.install_morph_binding(doc_idx, binding),
+            Ok(JobResult::MorphExported(path)) => format!("Exported animated OxyMorph mix to {}", path.display()),
             Ok(JobResult::ViewportImage(image)) => {
                 if is_active && crate::viewport_image::matches(self, &image) {
                     self.viewport_image = Some(*image);
@@ -11778,12 +11785,13 @@ mod tests {
         let morph = saved.oxymorph.as_ref().unwrap();
         let (a_src, b_src) = (&saved.pieces[morph.a as usize].mesh, &saved.pieces[morph.b as usize].mesh);
         let expected: Vec<_> = morph
-            .vertices
+            .weights
             .iter()
             .zip(&a_src.positions)
-            .map(|(&(b, pins), &a)| pins.position(a, b_src.positions[b as usize], morph.mix))
+            .enumerate()
+            .map(|(v, (&pins, &a))| pins.position(a, morph.binding.sample(v, &b_src.positions), morph.mix))
             .collect();
-        let pinned = morph.vertices.iter().position(|&(_, weight)| weight.pins()[1] == 1.0).unwrap();
+        let pinned = morph.weights.iter().position(|weight| weight.pins()[1] == 1.0).unwrap();
         let mut reopened = editor();
         reopened.canvas_full = e.canvas_full;
         assert!(reopened.open_project_now(&path), "{}", reopened.status);
@@ -11794,7 +11802,8 @@ mod tests {
         assert!(!reopened.is_modified(), "opening a mix is not an edit");
         let a_order = reopened.scene.get(a).unwrap().mesh.source_vertices().to_vec();
         let a_index = a_order.iter().position(|&v| v as usize == pinned).unwrap();
-        let b_saved = morph.vertices[pinned].0;
+        let oxy_doc::MorphBinding::Exact(indices) = &morph.binding else { panic!("fork should keep an exact match") };
+        let b_saved = indices[pinned];
         let b_mesh = &mut reopened.scene.get_mut(b).unwrap().mesh;
         let b_index = b_mesh.source_vertices().iter().position(|&v| v == b_saved).unwrap();
         for (&rendered, &v) in reopened.oxymorph_preview_mesh_mut().unwrap().positions.iter().zip(&a_order) {
@@ -11809,7 +11818,8 @@ mod tests {
 
         let mut bad = saved;
         let bad_morph = bad.oxymorph.as_mut().unwrap();
-        bad_morph.vertices[1].0 = bad_morph.vertices[0].0;
+        let oxy_doc::MorphBinding::Exact(indices) = &mut bad_morph.binding else { panic!("expected an exact match") };
+        indices[1] = indices[0];
         format::save(&bad, &path).unwrap();
         assert!(reopened.open_project_now(&path), "{}", reopened.status);
         assert!(reopened.oxymorph.is_none());
