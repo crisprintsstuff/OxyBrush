@@ -142,6 +142,7 @@ enum DialogReply {
     ImportKeymap(Option<PathBuf>),
     ExportKeymap(Option<PathBuf>),
     Export(Option<PathBuf>),
+    ExportMorph { doc_id: u64, path: Option<PathBuf> },
     ExportScreenshot { options: crate::snapshot::Options, path: Option<PathBuf> },
     RunScript(Option<PathBuf>),
     InstallAddon(Option<PathBuf>),
@@ -854,6 +855,7 @@ impl App {
         let curve_piece = ed.preview_in_place();
         let morph_pair = ed.oxymorph_preview_pair();
         let morph_map = morph_pair.is_some() && ed.oxymorph_show_map();
+        let morph_material = morph_pair.and_then(|_| ed.oxymorph_material());
         let single_mix = compare.is_none() && morph_pair.is_some();
         // While another piece is edited, pieces with levels are drawn at
         // their lowest level (Lighter inactive pieces), from a copy kept on
@@ -884,9 +886,13 @@ impl App {
             p.material.clone()
         };
         let mut wanted: Vec<String> = Vec::new();
+        let matcap_key = |k: &str| k.starts_with(crate::oxymorph::MATCAP_MIX) || ed.resolve_material(k).is_some();
+        if let Some(key) = morph_material.as_ref().filter(|key| matcap_key(key)) {
+            wanted.push(key.clone());
+        }
         for p in ed.scene.pieces.iter().filter(|p| shown(p) || Some(p.id) == curve_piece || sources.contains(&p.id)) {
             if let Some(k) = piece_key(p)
-                && ed.resolve_material(&k).is_some()
+                && matcap_key(&k)
                 && !wanted.contains(&k)
                 && wanted.len() < oxy_render::MATERIAL_SLOTS as usize
             {
@@ -902,11 +908,7 @@ impl App {
             else {
                 break;
             };
-            let pixels = match ed.resolve_material(k) {
-                Some(Ok(m)) => oxy_render::matcap::generate(m, oxy_render::MATCAP_SIZE),
-                Some(Err(px)) => px.to_vec(),
-                None => continue,
-            };
+            let Some(pixels) = crate::oxymorph::mixed_matcap_pixels(ed, k) else { continue };
             g.viewport.set_material_slot(&g.queue, i as u32 + 1, &pixels);
             self.material_slots[i] = Some(k.clone());
         }
@@ -922,6 +924,11 @@ impl App {
             })
             .collect();
         let slot_of = |id: u64| slot_map.get(&id).copied().unwrap_or(0);
+        let mix_slot = morph_material
+            .as_ref()
+            .and_then(|key| slots.iter().position(|s| s.as_ref() == Some(key)))
+            .map_or(0, |i| i as u32 + 1);
+        let mix_glass = morph_material.as_deref().and_then(oxy_render::GlassMaterial::from_key);
         let glass: std::collections::HashMap<_, _> = ed
             .scene
             .pieces
@@ -1039,7 +1046,7 @@ impl App {
         let force_preview_wire = ed.preview_forces_wireframe();
         let poly_preview_version = ed.poly_overlay_preview_version();
         let mut poly_preview_draw = None;
-        if let Some([a, _]) = compare
+        if compare.is_some()
             && let Some(preview) = ed.oxymorph_preview_mesh_mut()
         {
             let wire = all_wires && preview.triangle_count() <= oxy_render::MAX_WIREFRAME_TRIANGLES;
@@ -1048,11 +1055,11 @@ impl App {
                 id: MIX_ID,
                 active: true,
                 preview: false,
-                material: slot_of(a),
+                material: mix_slot,
                 instances: None,
                 wireframe: false,
                 color_map: morph_map,
-                glass: glass.get(&a).copied(),
+                glass: mix_glass,
             });
         }
         if let Some(preview) = ed.preview_mesh_mut() {
@@ -1064,16 +1071,16 @@ impl App {
                 && preview.triangle_count() <= oxy_render::MAX_WIREFRAME_TRIANGLES;
             g.viewport.sync(&g.device, &g.queue, preview_id, preview, hard_edge_angle, preview_wire);
             // A piece shown in place (a curve stroke) keeps its material.
-            let material = curve_piece.map_or(0, slot_of);
+            let material = if single_mix { mix_slot } else { curve_piece.map_or(0, slot_of) };
             let item = oxy_render::DrawItem {
                 id: preview_id,
                 active: true,
-                preview: curve_piece.is_none(),
+                preview: curve_piece.is_none() && !single_mix,
                 material,
                 instances: None,
                 wireframe: force_preview_wire,
                 color_map: single_mix && morph_map,
-                glass: curve_piece.and_then(|id| glass.get(&id).copied()),
+                glass: if single_mix { mix_glass } else { curve_piece.and_then(|id| glass.get(&id).copied()) },
             };
             if let Some([a, b]) = compare {
                 if curve_piece == Some(a) {
@@ -1588,6 +1595,18 @@ impl App {
                 }
                 self.spawn_dialog(dialog.save_file(), DialogReply::Export);
             }
+            UiAction::ExportMorph => {
+                if self.dialog_active {
+                    return;
+                }
+                let doc_id = ed.documents[ed.active_document].id;
+                let mut dialog =
+                    rfd::AsyncFileDialog::new().add_filter("Animated GLB", &["glb"]).set_file_name("oxymorph.glb");
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.save_file(), move |path| DialogReply::ExportMorph { doc_id, path });
+            }
             UiAction::ExportScreenshot(options) => {
                 if self.dialog_active || self.screenshot_request.is_some() || self.screenshot_result.is_some() {
                     ed.status = "Wait for the current file operation to finish".into();
@@ -1727,6 +1746,15 @@ impl App {
                 DialogReply::Export(Some(p)) => {
                     let p = self.editor.export_format.with_default_extension(&p);
                     self.editor.export(&p);
+                }
+                DialogReply::ExportMorph { doc_id, path: Some(path) } => {
+                    let ed = &mut self.editor;
+                    if ed.documents[ed.active_document].id == doc_id {
+                        let path = if path.extension().is_none() { path.with_extension("glb") } else { path };
+                        ed.oxymorph_export(path);
+                    } else {
+                        ed.status = "Switch to the original project to export its OxyMorph mix".into();
+                    }
                 }
                 DialogReply::ExportScreenshot { options, path: Some(path) } => match options.format.export_path(path) {
                     Ok(path) => self.screenshot_request = Some(crate::snapshot::Request { path, options }),
