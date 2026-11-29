@@ -4,6 +4,16 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Start a Lasso mask on the model or in empty space. [#676](https://github.com/crisprintsstuff/OxyBrush/issues/676)
+- Fur combing follows the piece’s mirror and radial symmetry. [Beta #15](https://github.com/crisprintsstuff/OxyBrush-Beta/issues/15)
+- Alt+click selects the foreground piece when pieces overlap. [#675](https://github.com/crisprintsstuff/OxyBrush/issues/675)
+
+### Changed
+
+- Scale Cover size and spacing go down to 0.1% of the host extent. [#679](https://github.com/crisprintsstuff/OxyBrush/issues/679)
+
 ## [4.2.2] - 2026-11-28
 
 ### Added

@@ -3117,12 +3117,11 @@ impl Editor {
             self.start_select_curve(CurveSelectionTarget::Selection(action), p);
             return;
         }
-        // A circle or ellipse is usually centred on what you want, so with
-        // those shapes the mask key draws one wherever it starts (with a
-        // rectangle or lasso, the mask key on the model paints the mask).
+        // These shapes can start on the surface. Rectangle retains the
+        // freehand mask brush on the model and draws a box from empty space.
         if m.ctrl
             && !m.shift
-            && matches!(self.selection_shape, SelectShape::Circle | SelectShape::Ellipse)
+            && matches!(self.selection_shape, SelectShape::Lasso | SelectShape::Circle | SelectShape::Ellipse)
             && self.keymap.mask_empty != keymap::MaskEmpty::Clear
         {
             let action = if m.alt { SelectAction::Unmask } else { SelectAction::Mask };
@@ -3177,11 +3176,12 @@ impl Editor {
             return;
         }
 
-        // Invert-key click on another piece makes it active.
+        // An invert-key click selects the foreground piece on this ray, even
+        // when the ray also hits the active piece farther back.
         if m.alt
-            && let Some((i, _)) = self.pick_piece(o, d)
+            && let Some((i, hit)) = self.pick_piece(o, d)
             && i != active
-            && active_hit.is_none()
+            && active_hit.is_none_or(|active_hit| hit.t < active_hit.t)
         {
             self.scene.set_active(i);
             self.status = format!("Active piece: {}", self.scene.active().name);
@@ -11997,6 +11997,29 @@ mod tests {
     }
 
     #[test]
+    fn alt_click_picks_the_front_piece_when_both_pieces_hit() {
+        let mut e = editor();
+        center(&mut e);
+        let (origin, direction) = e.camera.ray(e.canvas_local(e.pointer.unwrap()), e.canvas_size());
+        let original = e.scene.active().id;
+        let mesh = primitives::icosphere(2, 0.4);
+        let hit = e.scene.active().mesh.raycast(origin, direction).unwrap();
+        let offset = hit.point - direction * 0.2;
+        let mut front = Piece::new("Front", mesh);
+        front.mesh.replace_positions(front.mesh.positions.iter().map(|&point| point + offset).collect());
+        let front_id = front.id;
+        e.add_piece(front, "Add foreground piece");
+        let back = e.scene.index_of(original).unwrap();
+        e.scene.set_active(back);
+        e.modifiers.alt = true;
+        let revision = e.history.revision();
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        assert_eq!(e.scene.active().id, front_id);
+        assert_eq!(e.history.revision(), revision, "selection creates no brush edit");
+    }
+
+    #[test]
     fn plugin_preview_shows_the_result_and_accept_applies_it_once() {
         let (mut e, slot, dir) = with_bundled_plugins("preview", "Group by Height");
         let before = e.scene.active().mesh.clone();
@@ -15304,6 +15327,45 @@ mod tests {
     }
 
     #[test]
+    fn comb_mirrors_guides_about_the_piece_center() {
+        use oxy_mesh::fur::{Coat, Settings};
+        let mut e = editor();
+        let center = Vec3::new(0.2, 0.0, 0.0);
+        let piece = e.scene.active_mut();
+        piece.mesh.replace_positions(piece.mesh.positions.iter().map(|&p| p + center).collect());
+        piece.symmetry_center = Some(center);
+        let mesh = &piece.mesh;
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
+        piece.fur = Some(Arc::new(coat));
+        e.symmetry.x = true;
+        e.radius_on_model = true;
+        e.brush_radius_world = 0.25;
+        let (origin, size) = (Vec2::new(e.canvas[0], e.canvas[1]), Vec2::new(e.canvas[2], e.canvas[3]));
+        let pixel = origin + e.camera.project(center + Vec3::new(-0.45, 0.0, 0.89), size).unwrap();
+        e.toggle_fur_comb();
+        e.pointer = Some(pixel);
+        e.pointer_down(PointerButton::Primary);
+        assert!(matches!(e.drag, Drag::FurComb(_)));
+        e.pointer_moved(pixel - Vec2::Y * 24.0);
+        e.pointer_up();
+        let piece = e.scene.active();
+        let coat = piece.fur.as_ref().unwrap();
+        let groom = coat.groom.as_ref().unwrap();
+        let mut changed = [false; 2];
+        for (&root, &direction) in groom.guide_roots.iter().zip(&groom.directions) {
+            if direction == Vec2::ZERO {
+                continue;
+            }
+            let root = &coat.roots[root as usize];
+            let tri = piece.mesh.triangles[root.triangle as usize];
+            let x: f32 = tri.iter().zip(root.weights).map(|(&v, w)| piece.mesh.positions[v as usize].x * w).sum();
+            changed[usize::from(x >= center.x)] = true;
+        }
+        assert_eq!(changed, [true, true], "combing moved guides on each side");
+    }
+
+    #[test]
     fn grow_fur_is_undoable_and_preserves_roots_across_save_and_reopen() {
         let mut e = editor();
         use oxy_mesh::fur::Settings;
@@ -15626,6 +15688,27 @@ mod tests {
         assert_eq!(masked(&e), 0, "Ctrl+Alt box unmasks");
         e.undo();
         assert_eq!(masked(&e), n);
+    }
+
+    #[test]
+    fn lasso_mask_starts_on_the_surface() {
+        let mut e = editor();
+        e.symmetry = Symmetry::default();
+        e.selection_shape = SelectShape::Lasso;
+        e.modifiers.ctrl = true;
+        let start = Vec2::new(390.0, 260.0);
+        assert!(e.surface_hit_at(start).is_some());
+        e.pointer = Some(start);
+        e.pointer_down(PointerButton::Primary);
+        assert!(matches!(e.drag, Drag::Select { action: SelectAction::Mask, shape: SelectShape::Lasso, .. }));
+        for p in [Vec2::new(470.0, 270.0), Vec2::new(435.0, 360.0), start] {
+            e.pointer_moved(p);
+        }
+        e.pointer_up();
+        let n = masked(&e);
+        assert!(n > 0 && n < e.scene.active().mesh.vertex_count());
+        e.undo();
+        assert_eq!(masked(&e), 0);
     }
 
     #[test]
