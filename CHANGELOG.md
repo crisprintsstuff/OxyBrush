@@ -4,6 +4,12 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.2.3] - 2026-11-29
+
+### Added
+
+- **OxyMorph (Beta).** Project aligned variants with different topology and rebind after changing levels. Blend vertex paint and viewport materials, resume projected pairs from the project, and export a GLB with animated mix weights. Supports up to one million triangles per source. [RFC 0056](docs/rfcs/0056-sculpt-variants.md)
+
 ### Fixed
 
 - **Windows Setup.** Choose the installation folder in the wizard. Beta installers now use their own folder, shortcuts and uninstall entry so testers can install both editions side by side.
@@ -1405,7 +1411,8 @@ First public alpha.
 - Settings are not remembered between sessions.
 - The Windows installer is not code-signed (SmartScreen warning).
 
-[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.2...HEAD
+[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.3...HEAD
+[4.2.3]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.2...v4.2.3
 [4.2.2]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.1.4...v4.2.0

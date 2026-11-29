@@ -15,7 +15,7 @@
 
 
 <p align="center">
-  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.2"><b>Download</b></a> ·
+  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.3"><b>Download</b></a> ·
   <a href="https://github.com/crisprintsstuff/OxyBrush/wiki"><b>Wiki & Docs</b></a> ·
   <a href="https://discord.gg/Vfm7Km7xvG"><b>Discord</b></a> ·
   <a href="docs/TESTING_GUIDE.md">Testing guide</a> ·
@@ -29,7 +29,7 @@
 
 OxyBrush is a free, open-source sculpting app for concept artists, character artists, miniature and 3D-print makers, and students. You shape 3D models like digital clay. The model fills the screen, tools show up when you call for them, and brushes respond immediately, even on dense meshes.
 
-> **Stable release** · OxyBrush **4.2.2** adds release channels, finer control over Kelvin Grab, and solid fur for 3D printing. It also improves OxyRemesh, Project Detail, and Poly Edit. [4.2.2 release notes](docs/releases/v4.2.2.md)
+> **Stable release** · OxyBrush **4.2.3** adds projected OxyMorph pairs, appearance blending, animated GLB export, and side-by-side Windows installation with Beta. It also fixes masking, piece selection, and fur combing. [4.2.3 release notes](docs/releases/v4.2.3.md)
 
 **Highlights**
 
@@ -45,7 +45,7 @@ OxyBrush is a free, open-source sculpting app for concept artists, character art
 
 ## Download and install
 
-Get **[OxyBrush v4.2.2](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.2)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
+Get **[OxyBrush v4.2.3](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.3)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
 
 | Platform | File | How |
 |---|---|---|
@@ -55,7 +55,7 @@ Get **[OxyBrush v4.2.2](https://github.com/crisprintsstuff/OxyBrush/releases/tag
 | **Linux** (Flatpak) | `…-linux-x86_64.flatpak` | `flatpak install --user OxyBrush-*.flatpak`, then launch from your app menu. Needs the Flathub remote for the runtime. |
 | Linux, portable | `…-linux-x86_64.tar.gz` | Unpack and run `./oxybrush`. Needs a Vulkan or OpenGL driver and glibc ≥ 2.35. |
 
-Each release has `SHA256SUMS.txt` for verifying downloads.
+Each release has `SHA256SUMS.txt` for verifying downloads. On Windows, you can [install Beta](https://github.com/crisprintsstuff/OxyBrush-Beta/releases) in a separate folder alongside Stable.
 
 ## Getting started
 
@@ -127,7 +127,7 @@ Testers are the most useful contribution right now, especially with **pen tablet
 - **Surface Noise** (Tools > Surface Noise…): displace the whole piece along its normals with procedural noise — scale, strength, octaves, seed, and Smooth / Turbulent / Cellular patterns. Preview updates live; Apply bakes one undo step. Masked parts stay put unless Use mask is off ([RFC 0045](docs/rfcs/0045-surface-noise.md)).
 - **Scale cover** (Tools > Scale cover…, “Dino mode”): place overlapping scale plates on the active piece with surface instances — built-in teardrop, diamond, round, plate, ridge and spike, or any piece as the source; scatter, mask or face-group placement. Adjust plate size and spacing down to 0.1% of the piece’s longest dimension. Edit source and Make real as with Instances ([RFC 0046](docs/rfcs/0046-scale-cover.md)).
 - **Fur coat.** In **Materials > Fur**, grow short viewport strands on **Visible faces**, a masked region, or a face group. Each region respects hidden faces. Adjust spacing, length, width, and seed, then **Comb** the coat by dragging on the surface with the current symmetry settings. Roots and grooming follow sculpt edits and save with the piece. After remeshing, use **Rebind coat** to transfer the saved groom to nearby faces. Distant previews draw fewer strands and show full detail up close. Use **Print bake > Bake for print** to fuse thick tufts into a separate solid piece for STL or 3MF export. [RFC 0059](docs/rfcs/0059-surface-fur.md)
-- **OxyMorph (Beta)** (Tools > OxyMorph (Beta)): fork an editable B variant from the active piece A. Choose **Compare A / Mix / B** to sculpt either variant while the center mix updates. Orbit, pan and zoom in any pane to move all three views together. Paint **Keep A** or **Keep B** in the center to retain parts of either sculpt. **Erase** returns those areas to the mix slider. **Preview mix** also works in a single view, and **Create piece from mix** adds a result with one Undo step. Save with the panel open to resume an unfinished mix. The tool works on matching topology up to 200,000 triangles at the displayed level. [RFC 0056](docs/rfcs/0056-sculpt-variants.md)
+- **OxyMorph (Beta)** (Tools > OxyMorph (Beta)): fork an editable B variant from the active piece A. Choose **Compare A / Mix / B** to sculpt either variant while the center mix updates. Orbit, pan and zoom in any pane to move all three views together. Paint **Keep A** or **Keep B** in the center to retain parts of either sculpt. **Erase** returns those areas to the mix slider. **Preview mix** also works in a single view, and **Create piece from mix** adds a result with one Undo step. Choose **Project B onto A** for aligned pieces with different topology or after a subdivision change. **Blend vertex paint** follows the pins, and **Blend materials** follows the global slider. Save with the panel open to resume the mix or use **Export animated mix** to write a GLB that animates from A to B with pins retained. Each source can have up to one million triangles at the displayed level. [RFC 0056](docs/rfcs/0056-sculpt-variants.md)
 - **Curve Move:** draw a curve along an arm or a tail, then drag its points. The part bends and stretches to follow, like a simple rig; masks protect what shouldn't move, and symmetry moves both sides ([RFC 0005](docs/rfcs/0005-curve-move.md)).
 - **OxySpheres:** block out a figure or creature with a tree of spheres (Pieces > + Add > OxySpheres…), then make it one smooth mesh to sculpt ([RFC 0034](docs/rfcs/0034-oxyspheres.md)). Drag from a sphere to pull out a new one, Shift+drag to move one, Ctrl+drag to resize it, click a link to add a sphere on it, and Alt+click or Delete to remove one with the spheres below it. Mirror across X keeps both sides in step. **Resolution** and **Blend** set how fine the mesh is and how round the joins are. The spheres are a piece of their own: **Make mesh** (Enter) adds a new piece made from them and keeps them, so you can change them and make another mesh any time (it updates the last piece it generated, even after you save and reopen, while that piece is unchanged, and adds a new one after you edit it); Voxel skin makes thin limbs finer automatically. **Keep spheres** saves them without making a mesh. Click the spheres piece (or Pieces > Edit OxySpheres…) to open it again.
   In **Rotate** mode, drag left or right from a sphere or link to pose the entire branch around its parent. Choose **Link** as the axis to twist along the branch, or choose View, X, Y, or Z to turn it. The root rotates around its center, and mirrored branches move as a pair.
@@ -277,7 +277,7 @@ Full plan and status: **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 | 0 | Foundations: workspace, CI, renderer, mesh core | ✅ |
 | 1 | Sculpt core: brushes, symmetry, undo, pressure | ✅ (tablet pressure still being verified) |
 | 2 | Pieces, voxel remesh, decimation, face groups, `.oxb` projects, autosave | ✅ first pass |
-| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v4.2.2 |
+| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v4.2.3 |
 | 3 | **Sculpting depth and iPad:** stabilizer & stroke types ✅, masking/selection ✅, alphas ✅, more brushes & Kelvinlets ✅, subdivision levels ✅, rebuild lower level ✅, touch layout ✅, performance first pass ✅ · 10M-triangle performance, iPad app with Apple Pencil ⏳ | 🚧 |
 | 4 | Workflow: dynamic topology (first version ✅), vertex color ✅, symmetrize ✅, retopology ✅, posing ✅, deform window ✅, wireframe & lights ✅, themes ✅, command palette ✅, keymap editor ✅, plugins ✅, local AI agent (MCP) ✅, sculpt and paint layers ✅ | 🚧 |
 | 5 | Hardening → **1.0** | ⏳ |
