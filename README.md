@@ -15,7 +15,7 @@
 
 
 <p align="center">
-  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.2"><b>Download</b></a> ·
+  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.3"><b>Download</b></a> ·
   <a href="https://github.com/crisprintsstuff/OxyBrush/wiki"><b>Wiki & Docs</b></a> ·
   <a href="https://discord.gg/Vfm7Km7xvG"><b>Discord</b></a> ·
   <a href="docs/TESTING_GUIDE.md">Testing guide</a> ·
@@ -29,7 +29,7 @@
 
 OxyBrush is a free, open-source sculpting app for concept artists, character artists, miniature and 3D-print makers, and students. You shape 3D models like digital clay. The model fills the screen, tools show up when you call for them, and brushes respond immediately, even on dense meshes.
 
-> **Stable release** · OxyBrush **4.2.2** adds release channels, finer control over Kelvin Grab, and solid fur for 3D printing. It also improves OxyRemesh, Project Detail, and Poly Edit. [4.2.2 release notes](docs/releases/v4.2.2.md)
+> **Stable release** · OxyBrush **4.2.3** adds projected OxyMorph pairs, appearance blending, animated GLB export, and side-by-side Windows installation with Beta. It also fixes masking, piece selection, and fur combing. [4.2.3 release notes](docs/releases/v4.2.3.md)
 
 **Highlights**
 
@@ -45,7 +45,7 @@ OxyBrush is a free, open-source sculpting app for concept artists, character art
 
 ## Download and install
 
-Get **[OxyBrush v4.2.2](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.2)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
+Get **[OxyBrush v4.2.3](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v4.2.3)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
 
 | Platform | File | How |
 |---|---|---|
@@ -55,7 +55,7 @@ Get **[OxyBrush v4.2.2](https://github.com/crisprintsstuff/OxyBrush/releases/tag
 | **Linux** (Flatpak) | `…-linux-x86_64.flatpak` | `flatpak install --user OxyBrush-*.flatpak`, then launch from your app menu. Needs the Flathub remote for the runtime. |
 | Linux, portable | `…-linux-x86_64.tar.gz` | Unpack and run `./oxybrush`. Needs a Vulkan or OpenGL driver and glibc ≥ 2.35. |
 
-Each release has `SHA256SUMS.txt` for verifying downloads.
+Each release has `SHA256SUMS.txt` for verifying downloads. On Windows, you can [install Beta](https://github.com/crisprintsstuff/OxyBrush-Beta/releases) in a separate folder alongside Stable.
 
 ## Getting started
 
@@ -277,7 +277,7 @@ Full plan and status: **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 | 0 | Foundations: workspace, CI, renderer, mesh core | ✅ |
 | 1 | Sculpt core: brushes, symmetry, undo, pressure | ✅ (tablet pressure still being verified) |
 | 2 | Pieces, voxel remesh, decimation, face groups, `.oxb` projects, autosave | ✅ first pass |
-| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v4.2.2 |
+| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v4.2.3 |
 | 3 | **Sculpting depth and iPad:** stabilizer & stroke types ✅, masking/selection ✅, alphas ✅, more brushes & Kelvinlets ✅, subdivision levels ✅, rebuild lower level ✅, touch layout ✅, performance first pass ✅ · 10M-triangle performance, iPad app with Apple Pencil ⏳ | 🚧 |
 | 4 | Workflow: dynamic topology (first version ✅), vertex color ✅, symmetrize ✅, retopology ✅, posing ✅, deform window ✅, wireframe & lights ✅, themes ✅, command palette ✅, keymap editor ✅, plugins ✅, local AI agent (MCP) ✅, sculpt and paint layers ✅ | 🚧 |
 | 5 | Hardening → **1.0** | ⏳ |

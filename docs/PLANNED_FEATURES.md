@@ -110,6 +110,8 @@ The full design is in [RFC 0017](rfcs/0017-living-strokes.md).
 
 ## Recently shipped (for context)
 
+- **4.2.3.** Projected OxyMorph pairs, animated GLB export, side-by-side Windows installs, and sculpting fixes. [Release notes](releases/v4.2.3.md)
+
 - **4.2.2.** Stable and Beta updater channels, Kelvin Grab locality modes, fur print baking and rebinding, plus improvements to OxyRemesh, Project Detail, and Poly Edit. [Release notes](releases/v4.2.2.md)
 
 - **4.2.1.** Surface fur and combing, dockable menus, screenshot export, and dedicated selection shapes. [Release notes](releases/v4.2.1.md)
