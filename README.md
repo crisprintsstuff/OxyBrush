@@ -30,6 +30,8 @@
 OxyBrush is a free, open-source sculpting app for concept artists, character artists, miniature and 3D-print makers, and students. You shape 3D models like digital clay. The model fills the screen, tools show up when you call for them, and brushes respond immediately, even on dense meshes.
 
 > **Stable release** · OxyBrush **4.2.3** adds projected OxyMorph pairs, appearance blending, animated GLB export, and side-by-side Windows installation with Beta. It also fixes masking, piece selection, and fur combing. [4.2.3 release notes](docs/releases/v4.2.3.md)
+>
+> **On Stable main**, Grow All expands mask or visibility across connected mesh islands. Retopology offers Undo and Redo while drawing. Snake Hook defaults to full strength, and Curve strokes carry a tiled alpha along the path.
 
 **Highlights**
 

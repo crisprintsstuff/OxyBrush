@@ -72,6 +72,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) {
                         let new_strip = ui.button("New strip").clicked();
                         if changed || new_strip {
                             r.contour_anchor = None;
+                            r.contour_redo = None;
                         }
                     }
                 });
@@ -129,7 +130,15 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) {
                 }
             });
             ui.add_space(4.0);
-            done |= ui.button("Done").on_hover_text("Close the tool; the new mesh stays as a piece (Esc)").clicked();
+            ui.horizontal(|ui| {
+                if ui.add_enabled(ed.job.is_none() && ed.can_undo(), egui::Button::new("Undo")).clicked() {
+                    ed.undo();
+                }
+                if ui.add_enabled(ed.job.is_none() && ed.can_redo(), egui::Button::new("Redo")).clicked() {
+                    ed.redo();
+                }
+                done |= ui.button("Done").on_hover_text("Close the tool; the new mesh stays as a piece (Esc)").clicked();
+            });
         });
     if unpin_all {
         ed.retopo_unpin_all();
