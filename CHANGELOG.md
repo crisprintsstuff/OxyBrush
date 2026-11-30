@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Cloth sculpting (Beta).** Preview gravity, stretch and bending with pinned masks in the Cloth Filter. Choose an optional collider mesh or pull local folds with the Cloth Brush. [#669](https://github.com/crisprintsstuff/OxyBrush/issues/669)
+
 ## [4.2.3] - 2026-11-29
 
 ### Added
