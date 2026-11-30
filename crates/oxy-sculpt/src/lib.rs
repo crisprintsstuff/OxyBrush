@@ -2958,10 +2958,9 @@ mod tests {
     }
 
     #[test]
-    fn movement_brush_defaults_are_moderate_and_front_face_filter_is_off() {
+    fn movement_brush_default_strengths_and_front_face_filter() {
         for kind in [
             BrushKind::Grab,
-            BrushKind::SnakeHook,
             BrushKind::TopoMove,
             BrushKind::KelvinGrab,
             BrushKind::KelvinTwist,
@@ -2970,6 +2969,7 @@ mod tests {
         ] {
             assert_eq!(kind.default_strength(), 0.5, "{kind:?}");
         }
+        assert_eq!(BrushKind::SnakeHook.default_strength(), 1.0);
         assert!(!BrushSettings::default().front_faces_only);
     }
 
