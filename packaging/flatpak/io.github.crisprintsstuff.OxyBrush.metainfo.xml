@@ -52,6 +52,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.2.4" date="2026-11-30" type="stable">
+      <description>
+        <p>Drape and brush cloth with pinned masks and optional collision against another piece.</p>
+        <p>Vary Scale Cover size and spacing by axis, and reduce pinch points at OxySpheres quad junctions.</p>
+        <p>Adds viewport anti-aliasing, Grow All, and Undo and Redo during Retopology.</p>
+      </description>
+    </release>
     <release version="4.2.3" date="2026-11-29" type="stable">
       <description>
         <p>Project aligned sculpt variants, blend vertex paint and materials, and export an animated GLB with OxyMorph Beta.</p>
