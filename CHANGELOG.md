@@ -7,6 +7,12 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 ### Added
 
 - **Cloth sculpting (Beta).** Preview gravity, stretch and bending with pinned masks in the Cloth Filter. Choose an optional collider mesh or pull local folds with the Cloth Brush. [#669](https://github.com/crisprintsstuff/OxyBrush/issues/669)
+- **Viewport anti-aliasing.** Smooth jagged edges from **View > Shading > Anti-aliasing**. [#632](https://github.com/crisprintsstuff/OxyBrush/issues/632)
+- In-app WebAssembly plugins can show a temporary viewport render with API 6. [#555](https://github.com/crisprintsstuff/OxyBrush/issues/555)
+
+### Changed
+
+- **Scale Cover.** Set plate size and spacing as low as 0.05% of the piece extent, and vary them independently along a chosen axis. [#679](https://github.com/crisprintsstuff/OxyBrush/issues/679)
 
 ## [4.2.3] - 2026-11-29
 
