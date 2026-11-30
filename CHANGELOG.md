@@ -4,15 +4,25 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.2.4] - 2026-11-30
+
 ### Added
 
 - **Cloth sculpting (Beta).** Preview gravity, stretch and bending with pinned masks in the Cloth Filter. Choose an optional collider mesh or pull local folds with the Cloth Brush. [#669](https://github.com/crisprintsstuff/OxyBrush/issues/669)
+- **Grow All.** Expand masks or visibility across connected mesh islands. [#691](https://github.com/crisprintsstuff/OxyBrush/issues/691)
 - **Viewport anti-aliasing.** Smooth jagged edges from **View > Shading > Anti-aliasing**. [#632](https://github.com/crisprintsstuff/OxyBrush/issues/632)
 - In-app WebAssembly plugins can show a temporary viewport render with API 6. [#555](https://github.com/crisprintsstuff/OxyBrush/issues/555)
 
 ### Changed
 
 - **Scale Cover.** Set plate size and spacing as low as 0.05% of the piece extent, and vary them independently along a chosen axis. [#679](https://github.com/crisprintsstuff/OxyBrush/issues/679)
+- **OxySpheres.** Reduce high-valence poles at quad junctions while preserving limb loops. [#693](https://github.com/crisprintsstuff/OxyBrush/pull/693)
+- **Snake Hook** defaults to full strength. [#674](https://github.com/crisprintsstuff/OxyBrush/issues/674)
+
+### Fixed
+
+- **Retopology.** Undo and Redo work while drawing or editing a cage, including before the new piece is applied. [#689](https://github.com/crisprintsstuff/OxyBrush/issues/689)
+- **Curve strokes.** Repeated alpha tiles continue along the path instead of resetting for each stamp. [#677](https://github.com/crisprintsstuff/OxyBrush/issues/677)
 
 ## [4.2.3] - 2026-11-29
 
@@ -1421,7 +1431,8 @@ First public alpha.
 - Settings are not remembered between sessions.
 - The Windows installer is not code-signed (SmartScreen warning).
 
-[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.3...HEAD
+[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.4...HEAD
+[4.2.4]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.3...v4.2.4
 [4.2.3]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.2...v4.2.3
 [4.2.2]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.0...v4.2.1

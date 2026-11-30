@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-4.2.3-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-4.2.4-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -44,6 +44,13 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 4.2.4 smoke test
+
+1. **Cloth.** Mask one edge of a single-level sheet and drape it over a separate piece with **Tools > Deform > Cloth Filter**. Apply, undo, and pull a local fold with **Cloth Brush**.
+2. **Scale Cover.** Place scattered plates, enable **Vary along axis**, and set different size and spacing values at the ends. Save and reopen the project to verify the gradient. Try size and spacing down to 0.05%.
+3. **OxySpheres.** Build a branched quad base mesh with several fingers. Inspect the junctions in wireframe and subdivide once to check how the branch loops smooth.
+4. **Sculpting and viewport.** Grow partial masks and visibility across disconnected islands. Undo and redo points while building a Retopology cage. Run a tiled Curve stroke and toggle **View > Shading > Anti-aliasing**.
 
 ## 4.2.3 smoke test
 
