@@ -1240,6 +1240,13 @@ pub enum JobResult {
         revision: u64,
         ring: Option<Vec<Vec3>>,
     },
+    /// Rows projected from a retopology strip gesture.
+    RetopoStrip {
+        surface: u64,
+        generation: u64,
+        revision: u64,
+        rows: Option<Vec<crate::retopo::StripRow>>,
+    },
     /// A Scene Project stamp evaluated on a copy of the original mesh.
     SceneStamp {
         source: Box<SceneStamp>,
@@ -9750,6 +9757,12 @@ impl Editor {
             Ok(JobResult::RetopoContour { surface, generation, revision, ring }) => {
                 let previous = std::mem::replace(&mut self.active_document, doc_idx);
                 let status = self.retopo_finish_contour(surface, generation, revision, ring);
+                self.active_document = previous;
+                status
+            }
+            Ok(JobResult::RetopoStrip { surface, generation, revision, rows }) => {
+                let previous = std::mem::replace(&mut self.active_document, doc_idx);
+                let status = self.retopo_finish_strip(surface, generation, revision, rows);
                 self.active_document = previous;
                 status
             }

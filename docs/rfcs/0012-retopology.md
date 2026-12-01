@@ -129,3 +129,16 @@ Undo and Redo in the Retopology window cover loose-point edits and the
 first contour before a face exists. Undoing the first face restores the
 loose points so drawing can continue. The tool uses scene history for
 cage edits, including when per-piece Undo is enabled in Preferences.
+
+### Drawing quad strips
+
+Choose **Strip** to draw a row of adjacent quads over the visible source.
+Drag along the strip's center, then release. Width is measured in screen
+points and sets both the across-strip width and the approximate spacing
+between rows. Each row projects to the source under the pointer. The
+stroke stays on its drawn side and adds its quads in one undo step.
+
+When projected samples miss the model or form a folded row, the tool
+reports the problem and keeps the cage intact. Draw shorter strokes
+or reduce the width to follow tight curves. Contour continues to build
+closed rings across a limb. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)
