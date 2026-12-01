@@ -5330,8 +5330,11 @@ pub fn context_hint(ed: &Editor) -> String {
             (true, false) => "Retopology: click an edge to insert an edge loop",
             (false, true) => "Retopology: click to make the quad shown · drag to relax",
             _ if ed.tab_held => "Retopology: drag a border edge to pull out a quad",
-            _ if ed.retopo.as_ref().is_some_and(|r| r.contour_mode) => {
+            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::RetopoMode::Contour) => {
                 "Retopology: drag across a limb to cut a contour"
+            }
+            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::RetopoMode::Strip) => {
+                "Retopology: drag along the surface to draw a quad strip"
             }
             _ => "Retopology: click to place a point · drag to move · drag empty space: orbit",
         }

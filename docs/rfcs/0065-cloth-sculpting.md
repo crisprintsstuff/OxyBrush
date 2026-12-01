@@ -1,6 +1,6 @@
 # RFC 0065 — Cloth sculpting
 
-**Status:** Cloth Filter, local Cloth Brush, and separate-mesh contact implemented in OxyBrush as a Beta feature. Pending artist feedback on the defaults and mesh budget. Tracks [#669](https://github.com/crisprintsstuff/OxyBrush/issues/669).
+**Status:** Cloth Filter, local Cloth Brush, and scene collider contact implemented in OxyBrush as a Beta feature. Pending artist feedback on the defaults and mesh budget. Tracks [#669](https://github.com/crisprintsstuff/OxyBrush/issues/669).
 
 ## Summary
 
@@ -51,10 +51,14 @@ hold parts of the piece in place.
    patch within the brush radius. Its rim, fully masked vertices, and
    hidden boundaries stay pinned. Releasing applies the finished preview
    in one Undo step. Press Esc to leave the brush.
-2. Choose an optional **Collider** for the filter from the separate
-   visible meshes with up to 8,000 triangles. Moving vertices stop at the
-   surface they cross. Start with the cloth outside the collider.
-3. Self-contact, sliding existing folds, and directional wrinkle gestures
+2. Choose **Colliders** for the filter from the separate visible meshes
+   with up to 8,000 triangles per piece. The filter uses their edited
+   surfaces and ignores hidden faces. Moving vertices hit the closest
+   surface along their path and can slide tangentially around it. Start
+   the cloth outside the selected pieces.
+3. Enable **Ground plane** to drape against a horizontal plane. Its **Height**
+   is a scene Y coordinate and defaults to zero.
+4. Self-contact, sliding existing folds, and directional wrinkle gestures
    remain follow-up work.
 
 ## Acceptance for the filter
@@ -70,6 +74,9 @@ hold parts of the piece in place.
 - Cancel, an intervening edit, and switching projects prevent a stale
   preview from being applied. Undo and Redo restore the expected shape
   in one step.
+- A sheet dropped over an edited, stepped surface contacts its high and low
+  regions at different heights. Separate pieces can support the same sheet,
+  and a ground plane catches portions that fall past them.
 - Review the first controls and practical mesh-size budget with an artist
   using a pinned curtain and a shoulder cape before tuning defaults.
 

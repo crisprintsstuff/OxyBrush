@@ -27,6 +27,8 @@ use oxy_mesh::retopo::{Cage, corners};
 use std::collections::BTreeMap;
 
 mod contour;
+mod strip;
+pub use strip::StripRow;
 
 /// Screen distance (logical points) within which a press picks a point or edge.
 pub const PICK_PT: f32 = 9.0;
@@ -35,6 +37,13 @@ pub const FACE_REACH_PT: f32 = 160.0;
 /// A press that moves less than this (logical points) is a click.
 const CLICK_PT: f32 = 4.0;
 const MAX_EDIT_FACES: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetopoMode {
+    Points,
+    Contour,
+    Strip,
+}
 
 /// The tool's state while its window is open.
 pub struct Retopo {
@@ -58,7 +67,8 @@ pub struct Retopo {
     pub mirror: bool,
     /// Subdivision levels for "Subdivide and project".
     pub project_levels: u32,
-    pub contour_mode: bool,
+    pub mode: RetopoMode,
+    pub strip_width_pt: f32,
     pub contour_points: usize,
     pub contour_anchor: Option<contour::Anchor>,
     /// Where each cage vertex is on screen (window px), None when hidden
@@ -102,6 +112,8 @@ pub enum RetopoDrag {
     Extend { a: u32, b: u32, start: Vec2 },
     /// Draw the section plane from a line in the viewport.
     Contour { start: Vec2 },
+    /// Draw a centerline for projected quad rows.
+    Strip { path: Vec<Vec2>, overflow: bool },
 }
 
 /// The cage (and the piece's mesh) before a drag, for its undo step.
@@ -297,7 +309,8 @@ impl Editor {
             relax_radius_pt: 40.0,
             mirror: self.symmetry.x,
             project_levels: 3,
-            contour_mode: false,
+            mode: RetopoMode::Points,
+            strip_width_pt: 28.0,
             contour_points: 12,
             contour_anchor: None,
             screen: Vec::new(),
@@ -913,9 +926,15 @@ impl Editor {
             }
             return true;
         }
-        if self.retopo.as_ref().is_some_and(|r| r.contour_mode) && !m.shift && !m.alt && !self.tab_held {
+        let mode = self.retopo.as_ref().map_or(RetopoMode::Points, |r| r.mode);
+        if mode != RetopoMode::Points && !m.shift && !m.alt && !self.tab_held {
             if self.job.is_none() {
-                self.drag = Drag::Retopo(Box::new(RetopoDrag::Contour { start: p }));
+                let stroke = if mode == RetopoMode::Contour {
+                    RetopoDrag::Contour { start: p }
+                } else {
+                    RetopoDrag::Strip { path: vec![p], overflow: false }
+                };
+                self.drag = Drag::Retopo(Box::new(stroke));
             } else {
                 self.status = "Wait for the running operation to finish".into();
             }
@@ -1049,6 +1068,16 @@ impl Editor {
                 }
                 *relaxing = true;
                 self.retopo_relax_at(pos);
+                true
+            }
+            RetopoDrag::Strip { path, overflow } => {
+                if path.last().is_some_and(|last| last.distance(pos) >= click * 0.5) {
+                    if path.len() < strip::MAX_PATH_POINTS {
+                        path.push(pos);
+                    } else {
+                        *overflow = true;
+                    }
+                }
                 true
             }
             RetopoDrag::Extend { .. } | RetopoDrag::Contour { .. } => true,
@@ -1241,7 +1270,7 @@ impl Editor {
         let Drag::Retopo(d) = std::mem::replace(&mut self.drag, Drag::None) else { return };
         let before = match *d {
             RetopoDrag::Move { before, .. } | RetopoDrag::Shift { before, .. } => before,
-            RetopoDrag::Extend { .. } | RetopoDrag::Contour { .. } => {
+            RetopoDrag::Extend { .. } | RetopoDrag::Contour { .. } | RetopoDrag::Strip { .. } => {
                 self.status = "Cancelled".into();
                 return;
             }
@@ -1317,6 +1346,17 @@ impl Editor {
                 } else if let Some(p) = pos {
                     self.retopo_make_face(p);
                 }
+            }
+            RetopoDrag::Strip { mut path, overflow } => {
+                if overflow {
+                    self.status = "Retopology: shorten the strip stroke".into();
+                } else {
+                    if let Some(end) = pos.filter(|p| path.last() != Some(p)) {
+                        path.push(end);
+                    }
+                    self.retopo_draw_strip(path, background);
+                }
+                return true;
             }
             RetopoDrag::Contour { start } => {
                 if let Some(end) = pos {
@@ -1474,7 +1514,7 @@ mod tests {
     #[test]
     fn contour_drags_form_a_quad_strip_and_undo_one_cut() {
         let mut e = editor();
-        e.retopo.as_mut().unwrap().contour_mode = true;
+        e.retopo.as_mut().unwrap().mode = RetopoMode::Contour;
         let cut = |e: &mut Editor, y| drag(e, Vec2::new(320.0, y), Vec2::new(480.0, y));
         cut(&mut e, 270.0);
         assert_eq!(e.scene.pieces.len(), 1);
@@ -1501,6 +1541,30 @@ mod tests {
         assert_eq!(e.retopo_cage().unwrap().quad_count(), 12);
         e.redo();
         assert_eq!(e.retopo_cage().unwrap().quad_count(), 24);
+    }
+
+    #[test]
+    fn strip_stroke_adds_connected_quads_and_undoes_as_one_edit() {
+        let mut e = editor();
+        e.retopo.as_mut().unwrap().mode = RetopoMode::Strip;
+        e.pointer = Some(Vec2::new(355.0, 290.0));
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(Vec2::new(395.0, 285.0));
+        e.pointer_moved(Vec2::new(435.0, 305.0));
+        e.pointer_up();
+
+        let cage = e.retopo_cage().unwrap();
+        let quads = cage.quad_count();
+        assert!(quads >= 2, "{}", e.status);
+        assert_eq!(cage.positions.len(), 2 * (quads + 1));
+        assert_eq!(cage.border_edges().len(), 2 * quads + 2);
+
+        drag(&mut e, Vec2::new(400.0, 300.0), Vec2::new(28.0, 28.0));
+        assert_eq!(e.retopo_cage().unwrap().quad_count(), quads);
+        e.undo();
+        assert_eq!(e.scene.pieces.len(), 1);
+        e.redo();
+        assert_eq!(e.retopo_cage().unwrap().quad_count(), quads);
     }
 
     /// Press or release Tab the way the app does for a real key event.

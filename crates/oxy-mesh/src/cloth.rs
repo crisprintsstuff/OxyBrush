@@ -2,7 +2,7 @@
 //! Compliance and accumulated multipliers follow Macklin, Müller and Chentanez,
 //! XPBD (2016): https://mmacklin.com/xpbd.pdf.
 
-use crate::{Mesh, Vec3};
+use crate::{Mesh, Vec3, raycast::RaycastIndex};
 use std::collections::BTreeMap;
 
 const DT: f32 = 1.0 / 60.0;
@@ -147,30 +147,37 @@ impl Cloth {
         self.solve(settings, None, None, cancelled)
     }
 
-    /// Sweep moving vertices against a separate, static mesh. A small offset
-    /// on the incident side keeps a resting vertex from tunneling next step.
+    /// Drape against a single static mesh.
     pub fn drape_against(
         &self,
         settings: ClothSettings,
         collider: &Mesh,
         cancelled: impl Fn() -> bool,
     ) -> Option<Vec<Vec3>> {
-        let skin = self.scale * 0.001;
-        let bounds = collider.bounds();
-        let contact = |from: Vec3, to: Vec3| {
-            let movement = to - from;
-            let length = movement.length();
-            if length <= EPSILON {
-                return to;
+        self.drape_with_collisions(settings, &[collider], None, cancelled)
+    }
+
+    /// Drape against visible triangles and an optional scene-space Y plane.
+    pub fn drape_with_collisions(
+        &self,
+        settings: ClothSettings,
+        colliders: &[&Mesh],
+        ground: Option<f32>,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Vec<Vec3>> {
+        let ground = ground.filter(|y| y.is_finite());
+        if colliders.is_empty() && ground.is_none() {
+            return self.drape(settings, cancelled);
+        }
+        let mut surfaces = Vec::with_capacity(colliders.len());
+        for &mesh in colliders {
+            if cancelled() {
+                return None;
             }
-            let direction = movement / length;
-            if bounds.ray_entry(from, direction.recip()).is_none_or(|entry| entry > length) {
-                return to;
-            }
-            let Some(hit) = collider.raycast(from, direction).filter(|hit| hit.t <= length) else { return to };
-            let side = if hit.normal.dot(direction) > 0.0 { -hit.normal } else { hit.normal };
-            hit.point + side * skin
-        };
+            surfaces.push((mesh, RaycastIndex::new(mesh)));
+        }
+        let clearance = self.scale * 0.001;
+        let contact = |from, to| slide_contact(from, to, &surfaces, ground, clearance);
         self.solve(settings, None, Some(&contact), cancelled)
     }
 
@@ -316,6 +323,46 @@ impl Cloth {
     }
 }
 
+/// Resolve the nearest contact along the move, then spend the remaining
+/// tangential motion on the surface. Repeat to catch corners between pieces.
+fn slide_contact(
+    mut from: Vec3,
+    mut to: Vec3,
+    surfaces: &[(&Mesh, RaycastIndex)],
+    ground: Option<f32>,
+    clearance: f32,
+) -> Vec3 {
+    let above_ground = |mut point: Vec3| {
+        if let Some(y) = ground {
+            point.y = point.y.max(y + clearance);
+        }
+        point
+    };
+    from = above_ground(from);
+    for _ in 0..3 {
+        let delta = to - from;
+        let length = delta.length();
+        if length <= EPSILON {
+            return from;
+        }
+        let direction = delta / length;
+        let mut contact = ground.filter(|&y| to.y < y).map(|y| ((y - from.y) / direction.y, Vec3::Y));
+        for (mesh, index) in surfaces {
+            let reach = contact.map_or(length, |(distance, _)| distance);
+            if let Some(hit) = index.first_on_segment(mesh, from, direction, reach) {
+                let normal = if hit.normal.dot(direction) > 0.0 { -hit.normal } else { hit.normal };
+                contact = Some((hit.t, normal));
+            }
+        }
+        let Some((distance, normal)) = contact else { return to };
+        let point = from + direction * distance;
+        let remaining = to - point;
+        from = above_ground(point + normal * clearance);
+        to = from + remaining - normal * remaining.dot(normal).min(0.0);
+    }
+    from
+}
+
 struct Pull {
     seed: [u32; 3],
     center: Vec3,
@@ -436,6 +483,63 @@ mod tests {
         assert!(cleared.iter().any(|p| p.y < -0.2));
         assert!(hit.iter().all(|p| p.y >= -0.121));
         assert!(hit.iter().any(|p| p.y < -0.115));
+    }
+
+    #[test]
+    fn collision_uses_the_edited_surface_and_slides_along_the_first_hit() {
+        let lower = crate::primitives::plane(2, 2.0);
+        let mut edited = crate::primitives::plane(8, 2.0);
+        edited.replace_positions(
+            edited.positions.iter().map(|&p| Vec3::new(p.x, if p.x < 0.0 { 0.8 } else { 0.3 }, p.z)).collect(),
+        );
+        let surfaces = [(&lower, RaycastIndex::new(&lower)), (&edited, RaycastIndex::new(&edited))];
+        let from = Vec3::new(-0.65, 1.0, -0.2);
+        let to = Vec3::new(-0.45, -0.1, 0.2);
+        let hit = slide_contact(from, to, &surfaces, Some(-0.2), 0.001);
+        assert!(hit.abs_diff_eq(Vec3::new(to.x, 0.801, to.z), 1e-5), "{hit:?}");
+
+        let low_hit = slide_contact(Vec3::new(0.5, 1.0, 0.0), Vec3::new(0.5, -0.1, 0.0), &surfaces, None, 0.001);
+        assert!((low_hit.y - 0.301).abs() < 1e-5, "{low_hit:?}");
+
+        edited.set_hidden(vec![true; edited.triangle_count()]);
+        let surfaces = [(&lower, RaycastIndex::new(&lower)), (&edited, RaycastIndex::new(&edited))];
+        let hidden_hit = slide_contact(from, to, &surfaces, None, 0.001);
+        assert!((hidden_hit.y - 0.001).abs() < 1e-5, "{hidden_hit:?}");
+    }
+
+    #[test]
+    fn separate_pieces_and_the_ground_support_the_same_drape() {
+        let positions = [-1.0, 0.0, 1.0]
+            .into_iter()
+            .flat_map(|x| [Vec3::new(x - 0.1, 1.0, -0.1), Vec3::new(x, 1.0, 0.1), Vec3::new(x + 0.1, 1.0, -0.1)])
+            .collect();
+        let mesh = Mesh::from_data(crate::MeshData {
+            positions,
+            triangles: vec![[0, 1, 2], [3, 4, 5], [6, 7, 8]],
+            ..Default::default()
+        });
+        let platform = |offset: Vec3| {
+            let mut p = crate::primitives::plane(2, 0.6);
+            p.replace_positions(p.positions.iter().map(|v| *v + offset).collect());
+            p
+        };
+        let a = platform(Vec3::new(-1.0, 0.6, 0.0));
+        let b = platform(Vec3::new(0.0, 0.3, 0.0));
+        let cloth = Cloth::new(&mesh).unwrap();
+        let settings = ClothSettings { steps: 55, ..ClothSettings::default() };
+        let result = cloth.drape_with_collisions(settings, &[&a, &b], Some(0.1), || false).unwrap();
+        let reverse = cloth.drape_with_collisions(settings, &[&b, &a], Some(0.1), || false).unwrap();
+        assert_eq!(result, reverse);
+        for p in result {
+            let expected = if p.x < -0.5 {
+                0.6
+            } else if p.x < 0.5 {
+                0.3
+            } else {
+                0.1
+            };
+            assert!((p.y - expected).abs() < 0.004, "{p:?} expected {expected}");
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The Retopology window and the cage drawn over the viewport (RFC 0012).
 
 use crate::editor::{Drag, Editor};
-use crate::retopo::{Hit, RetopoDrag};
+use crate::retopo::{Hit, RetopoDrag, RetopoMode};
 use egui::{Color32, RichText, Stroke};
 use glam::Vec2;
 use oxy_mesh::retopo::corners;
@@ -65,17 +65,28 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) {
             ui.add_space(4.0);
             if let Some(r) = ed.retopo.as_mut() {
                 ui.horizontal(|ui| {
-                    ui.toggle_value(&mut r.contour_mode, "Contour")
-                        .on_hover_text("Drag across a limb, with the line's midpoint on the source. A second cut creates a quad strip between the rings.");
-                    if r.contour_mode {
+                    ui.selectable_value(&mut r.mode, RetopoMode::Points, "Points");
+                    ui.selectable_value(&mut r.mode, RetopoMode::Contour, "Contour")
+                        .on_hover_text("Drag across a limb. A second cut creates quads between the rings.");
+                    ui.selectable_value(&mut r.mode, RetopoMode::Strip, "Strip")
+                        .on_hover_text("Draw the centerline of a row of quads across the visible surface.");
+                });
+                if r.mode == RetopoMode::Contour {
+                    ui.horizontal(|ui| {
                         let changed = ui.add(egui::DragValue::new(&mut r.contour_points).range(4..=48).suffix(" points")).changed();
                         let new_strip = ui.button("New strip").clicked();
                         if changed || new_strip {
                             r.contour_anchor = None;
                             r.contour_redo = None;
                         }
-                    }
-                });
+                    });
+                }
+                if r.mode == RetopoMode::Strip {
+                    ui.horizontal(|ui| {
+                        ui.label("Strip width");
+                        ui.add(egui::DragValue::new(&mut r.strip_width_pt).range(8.0..=96.0).suffix(" pt"));
+                    });
+                }
                 egui::Grid::new("retopo_relax").num_columns(2).show(ui, |ui| {
                     ui.label("Relax strength");
                     ui.add(crate::widgets::Bar(egui::Slider::new(&mut r.relax_strength, 0.05..=1.0)));
@@ -97,7 +108,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) {
                     ui.end_row();
                     ui.label("Symmetry");
                     ui.checkbox(&mut r.mirror, "Mirror across X").on_hover_text(
-                        "Mirror point and face editing across the piece's X symmetry plane. Points close to the plane are shared by both sides. Contour follows the section you draw.",
+                        "Mirror point and face editing across the piece's X symmetry plane. Points close to the plane are shared by both sides. Contour and Strip follow the stroke as drawn.",
                     );
                     ui.end_row();
                 });
@@ -222,6 +233,10 @@ pub fn overlay(ui: &egui::Ui, ed: &mut Editor, canvas: egui::Rect) {
                 if let Some(end) = ed.pointer {
                     painter.line_segment([to_ui(*start), to_ui(end)], Stroke::new(2.0, accent));
                 }
+            }
+            RetopoDrag::Strip { path, .. } => {
+                let points: Vec<_> = path.iter().copied().chain(std::iter::once(pointer)).map(to_ui).collect();
+                painter.add(egui::Shape::line(points, Stroke::new(2.0, accent)));
             }
             RetopoDrag::Extend { a, b, start } => {
                 if let Some((pa, pb)) = ed.retopo_extend_points(*a, *b, *start, pointer) {
