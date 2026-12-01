@@ -456,6 +456,8 @@ pub(crate) fn window(ctx: &egui::Context, ed: &mut Editor) {
             ui.add(egui::Slider::new(&mut settings.stretch, 0.0..=1.0).text("Stretch resistance"));
             ui.add(egui::Slider::new(&mut settings.bend, 0.0..=1.0).text("Bend resistance"));
             ui.add(egui::Slider::new(&mut settings.steps, 1..=80).text("Steps"));
+            ui.checkbox(&mut settings.preserve_size, "Preserve size")
+                .on_hover_text("Resist changes in surface area and preserve enclosed volume on closed cloth.");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Colliders");
                 let summary = match colliders.len() {
@@ -577,7 +579,14 @@ mod tests {
         let revision = ed.history.revision();
         ed.cloth_open();
         wait(&mut ed);
+        let before = ed.cloth_preview().unwrap().positions.clone();
+        let session = ed.cloth.as_mut().unwrap();
+        session.settings.preserve_size = true;
+        session.changed();
+        assert!(!session.can_apply());
+        wait(&mut ed);
         let preview = ed.cloth_preview().unwrap().positions.clone();
+        assert_ne!(preview, before);
         assert_ne!(preview, rest);
         assert_eq!(ed.scene.active().mesh.positions, rest);
         assert_eq!(ed.history.revision(), revision);
