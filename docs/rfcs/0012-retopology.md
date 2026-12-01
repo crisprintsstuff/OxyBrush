@@ -116,8 +116,7 @@ step (a topology change); the quads can be edited again after undoing.
 
 ## Not in this version
 
-- Dragging out a strip of several quads at once, sliding an edge loop, edge
-  extrude by the loop, or a "quad patch" fill of a hole.
+- Sliding an edge loop, extruding an entire existing edge loop, or filling an existing hole with a quad patch.
 - Snapping loose points onto edges while dragging, and auto-welding nearby
   points.
 - Automatic retopology (still on the roadmap as its own item).
@@ -142,3 +141,17 @@ When projected samples miss the model or form a folded row, the tool
 reports the problem and keeps the cage intact. Draw shorter strokes
 or reduce the width to follow tight curves. Contour continues to build
 closed rings across a limb. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)
+
+### Bridging freehand strokes
+
+Choose **Strokes** and set the number of **Segments** along each line. Draw
+one boundary over the visible sculpt, then draw the opposing boundary to
+bridge them with a row of quads. Subsequent strokes extend the patch from
+its last edge. The tool pairs the ends so you can draw in either direction.
+**New patch** starts a separate boundary and keeps any completed quads.
+
+The first line is a draft guide, with Undo and Redo, until another line
+makes a face. Each bridge is one undo step. Both lines project onto the
+sculpt under the pointer. A missing surface hit or folded bridge leaves
+the current boundary and cage intact. Like Strip, Strokes follows the
+side you draw. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)

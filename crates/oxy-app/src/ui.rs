@@ -5336,6 +5336,9 @@ pub fn context_hint(ed: &Editor) -> String {
             _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::RetopoMode::Strip) => {
                 "Retopology: drag along the surface to draw a quad strip"
             }
+            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::RetopoMode::Strokes) => {
+                "Retopology: draw successive boundaries to bridge quads"
+            }
             _ => "Retopology: click to place a point · drag to move · drag empty space: orbit",
         }
         .into();

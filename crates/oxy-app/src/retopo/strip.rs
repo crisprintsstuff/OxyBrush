@@ -15,7 +15,9 @@ impl Editor {
         let Some(retopo) = self.retopo.as_ref().filter(|r| r.mode == RetopoMode::Strip) else { return };
         let ppp = self.pixels_per_point.max(0.5);
         let path: Vec<_> = path.into_iter().map(|point| self.canvas_local(point)).collect();
-        let Some(stations) = spaced_points(&path, retopo.strip_width_pt * ppp, CLICK_PT * ppp) else {
+        let width = retopo.strip_width_pt * ppp;
+        let Some(stations) = spaced_points(&path, CLICK_PT * ppp, |length| (length / width).round().max(1.0) as usize)
+        else {
             self.status = "Retopology: drag a shorter, continuous stroke to draw a strip".into();
             return;
         };
@@ -72,14 +74,14 @@ impl Editor {
     }
 }
 
-fn spaced_points(path: &[Vec2], width: f32, minimum: f32) -> Option<Vec<Vec2>> {
+pub(super) fn spaced_points(path: &[Vec2], minimum: f32, segments: impl FnOnce(f32) -> usize) -> Option<Vec<Vec2>> {
     let distances: Vec<_> = path.windows(2).map(|line| line[0].distance(line[1])).collect();
     let total: f32 = distances.iter().sum();
     if !total.is_finite() || total < minimum {
         return None;
     }
-    let count = (total / width).round().max(1.0) as usize;
-    if count > MAX_QUADS {
+    let count = segments(total);
+    if !(1..=MAX_QUADS).contains(&count) {
         return None;
     }
     let mut samples = Vec::with_capacity(count + 1);
