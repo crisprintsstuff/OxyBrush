@@ -24,6 +24,7 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) {
     }
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut unpin_all = false;
+    let busy = ed.job.is_some();
     let mut done = esc && !matches!(ed.drag, Drag::Retopo(_)) && !ctx.egui_wants_keyboard_input();
     let surface = ed.retopo.as_ref().map(|r| r.surface);
     let surface_name =
@@ -70,14 +71,16 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) {
                         .on_hover_text("Drag across a limb. A second cut creates quads between the rings.");
                     ui.selectable_value(&mut r.mode, RetopoMode::Strip, "Strip")
                         .on_hover_text("Draw the centerline of a row of quads across the visible surface.");
+                    ui.selectable_value(&mut r.mode, RetopoMode::Strokes, "Strokes")
+                        .on_hover_text("Draw successive boundaries to fill the space between them with quads.");
                 });
                 if r.mode == RetopoMode::Contour {
                     ui.horizontal(|ui| {
                         let changed = ui.add(egui::DragValue::new(&mut r.contour_points).range(4..=48).suffix(" points")).changed();
                         let new_strip = ui.button("New strip").clicked();
                         if changed || new_strip {
-                            r.contour_anchor = None;
-                            r.contour_redo = None;
+                            r.guide = None;
+                            r.guide_redo = None;
                         }
                     });
                 }
@@ -86,6 +89,20 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) {
                         ui.label("Strip width");
                         ui.add(egui::DragValue::new(&mut r.strip_width_pt).range(8.0..=96.0).suffix(" pt"));
                     });
+                }
+                if r.mode == RetopoMode::Strokes {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Segments");
+                            let changed = ui.add(egui::DragValue::new(&mut r.stroke_segments).range(1..=48)).changed();
+                            let reset = ui.button("New patch").on_hover_text("Start a separate patch").clicked();
+                            if changed || reset {
+                                r.guide = None;
+                                r.guide_redo = None;
+                            }
+                        });
+                    });
+                    ui.label("Draw one boundary, then draw the next to bridge it with quads.");
                 }
                 egui::Grid::new("retopo_relax").num_columns(2).show(ui, |ui| {
                     ui.label("Relax strength");
@@ -182,8 +199,10 @@ pub fn overlay(ui: &egui::Ui, ed: &mut Editor, canvas: egui::Rect) {
     let at = |v: u32| r.screen.get(v as usize).copied().flatten().map(to_ui);
     let accent = ed.accent_color();
 
-    if let Some(anchor) = r.contour_anchor.as_ref().filter(|a| !a.attached) {
-        for (&a, &b) in anchor.points.iter().zip(anchor.points.iter().cycle().skip(1)) {
+    if let Some(guide) = r.guide.as_ref().filter(|g| !g.attached && g.mode == r.mode) {
+        let points = &guide.points;
+        let edge_count = if guide.mode == RetopoMode::Contour { points.len() } else { points.len() - 1 };
+        for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)).take(edge_count) {
             if let (Some(a), Some(b)) = (ed.retopo_project(a), ed.retopo_project(b)) {
                 painter.line_segment([to_ui(a), to_ui(b)], Stroke::new(2.0, accent));
             }
@@ -234,7 +253,7 @@ pub fn overlay(ui: &egui::Ui, ed: &mut Editor, canvas: egui::Rect) {
                     painter.line_segment([to_ui(*start), to_ui(end)], Stroke::new(2.0, accent));
                 }
             }
-            RetopoDrag::Strip { path, .. } => {
+            RetopoDrag::Path { path, .. } => {
                 let points: Vec<_> = path.iter().copied().chain(std::iter::once(pointer)).map(to_ui).collect();
                 painter.add(egui::Shape::line(points, Stroke::new(2.0, accent)));
             }

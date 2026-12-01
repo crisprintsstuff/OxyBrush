@@ -6,7 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
-- **Retopology Strip.** Draw along the visible sculpt to add a row of connected quads with adjustable width. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)
+- **Retopology Strip.** Draw along the visible sculpt to add a row of connected quads with adjustable width. **Strokes** creates patches between freehand boundaries. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)
 
 ### Changed
 
