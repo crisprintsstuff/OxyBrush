@@ -61,6 +61,23 @@ hold parts of the piece in place.
 4. Self-contact, sliding existing folds, and directional wrinkle gestures
    remain follow-up work.
 
+## Phase 2 — Preserve size
+
+**Preserve size** is an optional Cloth Filter setting for draping without
+shrinking or stretching the material as much. It adds local rest-area
+constraints to open sheets and closed shells. Each closed, consistently
+oriented component also gets its own signed rest-volume constraint. An
+open edge, inconsistent winding, or hidden face can open a component and
+leave it with area preservation alone. Constraints use the existing
+mobility weights and run before scene contact, so the solver can still
+fold the cloth and respect masks and colliders.
+
+The checkbox is off by default. Each preview starts from the original
+shape and follows the same Apply and Cancel workflow. Compare an open
+sheet over a stepped support with the setting off and on, then compare a
+closed shell draping against the ground. Check area or volume drift and
+exact pin positions. Cloth self-contact remains a separate phase.
+
 ## Acceptance for the filter
 
 - On a hanging sheet with a masked row, the pinned vertices stay exact
@@ -83,4 +100,6 @@ hold parts of the piece in place.
 ## References
 
 - Macklin, Müller, and Chentanez (2016), *XPBD: Position-Based Simulation of Compliant Constrained Dynamics*. [Paper](https://mmacklin.com/xpbd.pdf)
+- Müller, Heidelberger, Hennix, and Ratcliff (2007), *Position Based Dynamics*, §4.4 on cloth balloons. [Paper](https://matthias-research.github.io/pages/publications/posBasedDyn.pdf)
+- The volume and area retention request includes a picture of a sheet draped over a chair shape. [#701](https://github.com/crisprintsstuff/OxyBrush/issues/701)
 - The feature request describes the whole-piece filter and local brush and links to Blender’s user manuals. [#669](https://github.com/crisprintsstuff/OxyBrush/issues/669)

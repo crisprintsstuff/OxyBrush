@@ -8,6 +8,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 - **Retopology Strip.** Draw along the visible sculpt to add a row of connected quads with adjustable width. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)
 
+### Changed
+
+- **Cloth Filter.** **Preserve size** resists area loss on sheets and retains enclosed volume on closed cloth. [#701](https://github.com/crisprintsstuff/OxyBrush/issues/701)
+
 ### Fixed
 
 - **Cloth Filter.** Cloth slides along edited surfaces and can drape over several visible pieces and an adjustable ground plane. [#700](https://github.com/crisprintsstuff/OxyBrush/issues/700)
