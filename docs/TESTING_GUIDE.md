@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-4.3.0-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-4.5.0-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -44,6 +44,13 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 4.5.0 smoke test
+
+1. **Backface culling.** Orbit a one-sided plane with **View > Shading > Backface culling** off and on. Restart and check that the setting is remembered.
+2. **Flip Normals.** Select a polygon in **Poly Edit > Faces**, flip it, and undo. Check that the selected face reverses and its UVs stay on the same corners.
+3. **Fur.** Grow a coat, set a custom root color and separate tip color, then save and reopen. Verify that the colors and groom survive, and that changing the color is undoable.
+4. **Cloth.** Drape a pinned sheet over a sphere and a ground plane. Switch between Gravity and another mode, apply the stack, and repeat one mode in the open window. Lower and raise the floor and compare **Preserve size** off and on. Test **Use base levels for colliders** with a subdivided piece.
 
 ## 4.3.0 smoke test
 

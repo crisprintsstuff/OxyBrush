@@ -4,6 +4,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-02
+
 ### Added
 
 - **Backface culling.** Hide back-facing viewport polygons from **View > Shading > Backface culling**. Off by default.
@@ -1460,7 +1462,9 @@ First public alpha.
 - Settings are not remembered between sessions.
 - The Windows installer is not code-signed (SmartScreen warning).
 
-[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.4...HEAD
+[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.3.0...v4.5.0
+[4.3.0]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.4...v4.3.0
 [4.2.4]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.3...v4.2.4
 [4.2.3]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.2...v4.2.3
 [4.2.2]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.1...v4.2.2
