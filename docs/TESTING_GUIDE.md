@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-4.2.4-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-4.3.0-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -44,6 +44,12 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 4.3.0 smoke test
+
+1. **Retopology.** Draw a **Strip**, adjust Width and Segments, and apply. Use **Strokes** to bridge two boundaries. Add a third boundary, then check Undo and Redo.
+2. **Cloth.** Pin a sheet and drape it over two visible pieces and a ground plane. Compare **Preserve size** off and on for a sheet and a closed shell. Select a cloth mesh above 24,000 triangles and check the warning.
+3. **OxyCharacter.** In standalone [OxyCharacter 0.0.2-alpha](https://github.com/crisprintsstuff/OxyCharacter/releases/tag/v0.0.2-alpha), choose **File → Send to OxyBrush**. Sculpt the linked body or add pieces, then choose **File → Send back to OxyCharacter** in OxyBrush. Keep the sending document open to review the sculpt as a morph and new pieces as accessories. Use subdivision levels to preserve the body topology for morph transfer. Repeat after saving the OxyBrush project to another path.
 
 ## 4.2.4 smoke test
 
