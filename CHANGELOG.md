@@ -4,6 +4,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-02
+
 ### Added
 
 - **Retopology Strip.** Draw along the visible sculpt to add a row of connected quads with adjustable width. **Strokes** creates patches between freehand boundaries. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)
@@ -15,6 +17,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 ### Fixed
 
 - **Cloth Filter.** Cloth slides along edited surfaces and can drape over several visible pieces and an adjustable ground plane. [#700](https://github.com/crisprintsstuff/OxyBrush/issues/700)
+- **Cloth Filter** reports the selected mesh’s 24,000-triangle limit when the mesh is too dense. [#699](https://github.com/crisprintsstuff/OxyBrush/pull/699)
 
 ## [4.2.4] - 2026-11-30
 

@@ -2,7 +2,7 @@
 
 A look ahead for testers. Nothing here is promised or dated: plans change as
 we learn from you. The newest release is
-[4.2.4](releases/v4.2.4.md).
+[4.3.0](releases/v4.3.0.md).
 The detailed engineering plan is in the [roadmap](ROADMAP.md).
 
 Tell us what you think, and what you'd want first, on
@@ -110,6 +110,7 @@ The full design is in [RFC 0017](rfcs/0017-living-strokes.md).
 
 ## Recently shipped (for context)
 
+- **4.3.0.** Draw quad strips and freehand patches in Retopology. Drape cloth across multiple pieces and preserve the size of a sheet or closed shell. [Release notes](releases/v4.3.0.md)
 - **4.2.4.** Cloth sculpting, Scale Cover gradients, smoother viewport edges, and improvements to OxySpheres and retopology. [Release notes](releases/v4.2.4.md)
 
 - **4.2.3.** Projected OxyMorph pairs, animated GLB export, side-by-side Windows installs, and sculpting fixes. [Release notes](releases/v4.2.3.md)
