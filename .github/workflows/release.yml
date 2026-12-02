@@ -131,7 +131,7 @@ jobs:
         run: packaging/macos/make_app.sh "${{ needs.version.outputs.version }}"
       - name: Smoke test
         run: |
-          lipo -verify_arch x86_64 arm64 dist/OxyBrush.app/Contents/MacOS/oxybrush
+          lipo dist/OxyBrush.app/Contents/MacOS/oxybrush -verify_arch x86_64 arm64
           arch -x86_64 dist/OxyBrush.app/Contents/MacOS/oxybrush --version
       - name: Headless render (informational)
         # macOS has no `timeout`; the app exits by itself after the screenshot.
