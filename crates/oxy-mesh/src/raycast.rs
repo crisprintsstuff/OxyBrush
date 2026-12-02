@@ -5,6 +5,20 @@ use rayon::prelude::*;
 
 const LEAF_TRIANGLES: usize = 32;
 
+/// Borrowed triangle geometry in the order used by the ray hierarchy.
+#[derive(Clone, Copy)]
+pub(crate) struct TriangleSurface<'a> {
+    pub positions: &'a [Vec3],
+    pub triangles: &'a [[u32; 3]],
+    pub hidden: &'a [bool],
+}
+
+impl<'a> From<&'a Mesh> for TriangleSurface<'a> {
+    fn from(mesh: &'a Mesh) -> Self {
+        Self { positions: &mesh.positions, triangles: &mesh.triangles, hidden: mesh.hidden() }
+    }
+}
+
 /// A hierarchy over contiguous ranges of the mesh's Morton-ordered
 /// triangles. The scene projection brush reuses it across every dab and
 /// preview in a gesture.
@@ -15,16 +29,20 @@ pub struct RaycastIndex {
 
 impl RaycastIndex {
     pub fn new(mesh: &Mesh) -> Self {
-        let leaves = mesh.triangle_count().div_ceil(LEAF_TRIANGLES);
+        Self::from_surface(mesh.into())
+    }
+
+    pub(crate) fn from_surface(surface: TriangleSurface<'_>) -> Self {
+        let leaves = surface.triangles.len().div_ceil(LEAF_TRIANGLES);
         let leaf_start = leaves.next_power_of_two();
         let mut nodes = vec![Aabb::EMPTY; 2 * leaf_start];
         let fill_leaf = |(i, bounds): (usize, &mut Aabb)| {
             let start = i * LEAF_TRIANGLES;
-            let end = (start + LEAF_TRIANGLES).min(mesh.triangle_count());
+            let end = (start + LEAF_TRIANGLES).min(surface.triangles.len());
             for t in start..end {
-                if !mesh.hidden[t] {
-                    for &v in &mesh.triangles[t] {
-                        bounds.grow(mesh.positions[v as usize]);
+                if !surface.hidden[t] {
+                    for &v in &surface.triangles[t] {
+                        bounds.grow(surface.positions[v as usize]);
                     }
                 }
             }
@@ -41,15 +59,25 @@ impl RaycastIndex {
         Self { nodes, leaf_start }
     }
 
+    pub(crate) fn bounds(&self) -> Aabb {
+        self.nodes[1]
+    }
+
     /// Closest visible hit in either direction. The returned `t` is signed.
     /// Pass the same unchanged mesh used to build the index.
     pub fn nearest_on_line(&self, mesh: &Mesh, origin: Vec3, direction: Vec3) -> Option<RayHit> {
-        self.nearest_matching(mesh, origin, direction, f32::INFINITY, |hit| hit.t != 0.0)
+        self.nearest_matching::<false>(mesh.into(), origin, direction, f32::INFINITY, |hit| hit.t != 0.0)
     }
 
     /// Closest visible hit along a forward segment on the indexed mesh.
-    pub(crate) fn first_on_segment(&self, mesh: &Mesh, origin: Vec3, direction: Vec3, length: f32) -> Option<RayHit> {
-        self.nearest_matching(mesh, origin, direction, length, |hit| hit.t >= 0.0)
+    pub(crate) fn first_on_segment(
+        &self,
+        surface: TriangleSurface<'_>,
+        origin: Vec3,
+        direction: Vec3,
+        length: f32,
+    ) -> Option<RayHit> {
+        self.nearest_matching::<true>(surface, origin, direction, length, |hit| hit.t >= 0.0)
     }
 
     /// Project onto a nearby, similarly oriented visible triangle. Unlike
@@ -62,7 +90,7 @@ impl RaycastIndex {
         reach: f32,
         accepts_face: impl Fn(u32) -> bool,
     ) -> Option<(u32, [f32; 3])> {
-        let hit = self.nearest_matching(mesh, origin, normal, reach, |hit| {
+        let hit = self.nearest_matching::<false>(mesh.into(), origin, normal, reach, |hit| {
             hit.normal.dot(normal) >= 0.5 && accepts_face(hit.triangle)
         })?;
         let [a, b, c] = mesh.triangles[hit.triangle as usize].map(|v| mesh.positions[v as usize]);
@@ -70,24 +98,24 @@ impl RaycastIndex {
         Some((hit.triangle, weights))
     }
 
-    fn nearest_matching(
+    fn nearest_matching<const FORWARD_SEGMENT: bool>(
         &self,
-        mesh: &Mesh,
+        surface: TriangleSurface<'_>,
         origin: Vec3,
         direction: Vec3,
         reach: f32,
         accept: impl Fn(&RayHit) -> bool,
     ) -> Option<RayHit> {
         let ray = Ray { origin, direction, inverse: direction.recip(), parallel: direction.cmpeq(Vec3::ZERO), reach };
-        let entry = ray.entry(self.nodes[1])?;
+        let entry = ray.entry::<FORWARD_SEGMENT>(self.nodes[1])?;
         let mut hit = None;
-        self.visit(mesh, 1, entry, &ray, &accept, &mut hit);
+        self.visit::<FORWARD_SEGMENT>(surface, 1, entry, &ray, &accept, &mut hit);
         hit
     }
 
-    fn visit(
+    fn visit<const FORWARD_SEGMENT: bool>(
         &self,
-        mesh: &Mesh,
+        surface: TriangleSurface<'_>,
         node: usize,
         entry: f32,
         ray: &Ray,
@@ -99,13 +127,18 @@ impl RaycastIndex {
         }
         if node >= self.leaf_start {
             let start = (node - self.leaf_start) * LEAF_TRIANGLES;
-            let end = (start + LEAF_TRIANGLES).min(mesh.triangle_count());
+            let end = (start + LEAF_TRIANGLES).min(surface.triangles.len());
             for t in start..end {
-                if mesh.hidden[t] {
+                if surface.hidden[t] {
                     continue;
                 }
-                let [a, b, c] = mesh.triangles[t].map(|v| mesh.positions[v as usize]);
-                if let Some(distance) = line_triangle(ray.origin, ray.direction, a, b, c)
+                let [a, b, c] = surface.triangles[t].map(|v| surface.positions[v as usize]);
+                let distance = if FORWARD_SEGMENT {
+                    precise_line_triangle(ray.origin, ray.direction, a, b, c)
+                } else {
+                    line_triangle(ray.origin, ray.direction, a, b, c)
+                };
+                if let Some(distance) = distance
                     && distance.is_finite()
                     && distance.abs() <= ray.reach
                     && hit.is_none_or(|best| {
@@ -130,20 +163,46 @@ impl RaycastIndex {
 
         let left = node * 2;
         let right = left + 1;
-        match (ray.entry(self.nodes[left]), ray.entry(self.nodes[right])) {
+        match (ray.entry::<FORWARD_SEGMENT>(self.nodes[left]), ray.entry::<FORWARD_SEGMENT>(self.nodes[right])) {
             (Some(a), Some(b)) if a <= b => {
-                self.visit(mesh, left, a, ray, accept, hit);
-                self.visit(mesh, right, b, ray, accept, hit);
+                self.visit::<FORWARD_SEGMENT>(surface, left, a, ray, accept, hit);
+                self.visit::<FORWARD_SEGMENT>(surface, right, b, ray, accept, hit);
             }
             (Some(a), Some(b)) => {
-                self.visit(mesh, right, b, ray, accept, hit);
-                self.visit(mesh, left, a, ray, accept, hit);
+                self.visit::<FORWARD_SEGMENT>(surface, right, b, ray, accept, hit);
+                self.visit::<FORWARD_SEGMENT>(surface, left, a, ray, accept, hit);
             }
-            (Some(a), None) => self.visit(mesh, left, a, ray, accept, hit),
-            (None, Some(b)) => self.visit(mesh, right, b, ray, accept, hit),
+            (Some(a), None) => self.visit::<FORWARD_SEGMENT>(surface, left, a, ray, accept, hit),
+            (None, Some(b)) => self.visit::<FORWARD_SEGMENT>(surface, right, b, ray, accept, hit),
             (None, None) => {}
         }
     }
+}
+
+// A grazing cloth sweep can pass exactly between adjacent triangles when
+// single-precision barycentric tests round away from their shared edge.
+fn precise_line_triangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    const EDGE_TOLERANCE: f64 = 1e-10;
+    let [origin, direction, a, b, c] = [origin, direction, a, b, c].map(Vec3::as_dvec3);
+    let ab = b - a;
+    let ac = c - a;
+    let p = direction.cross(ac);
+    let determinant = ab.dot(p);
+    if determinant.abs() < 1e-12 {
+        return None;
+    }
+    let inverse = determinant.recip();
+    let relative = origin - a;
+    let u = relative.dot(p) * inverse;
+    if !(-EDGE_TOLERANCE..=1.0 + EDGE_TOLERANCE).contains(&u) {
+        return None;
+    }
+    let q = relative.cross(ab);
+    let v = direction.dot(q) * inverse;
+    if v < -EDGE_TOLERANCE || u + v > 1.0 + EDGE_TOLERANCE {
+        return None;
+    }
+    Some((ac.dot(q) * inverse) as f32)
 }
 
 struct Ray {
@@ -155,7 +214,7 @@ struct Ray {
 }
 
 impl Ray {
-    fn entry(&self, b: Aabb) -> Option<f32> {
+    fn entry<const FORWARD_SEGMENT: bool>(&self, b: Aabb) -> Option<f32> {
         if b.is_empty() || ((self.origin.cmplt(b.min) | self.origin.cmpgt(b.max)) & self.parallel).any() {
             return None;
         }
@@ -165,7 +224,13 @@ impl Ray {
         // axis, including at the exact edge where 0 * infinity is NaN.
         let near = Vec3::select(self.parallel, Vec3::splat(f32::NEG_INFINITY), a.min(b)).max_element();
         let far = Vec3::select(self.parallel, Vec3::splat(f32::INFINITY), a.max(b)).min_element();
-        (far >= near).then_some(near.max(-far).max(0.0))
+        if FORWARD_SEGMENT {
+            // A forward sweep has no candidates in slabs behind its origin.
+            let entry = near.max(0.0);
+            (far >= entry).then_some(entry)
+        } else {
+            (far >= near).then_some(near.max(-far).max(0.0))
+        }
     }
 }
 

@@ -61,6 +61,8 @@ struct Piece {
     glass_tint: vec4<f32>,
     // x: roughness, y: encoded frost seed, z: absorption per scene unit, w: exit refraction
     glass_surface: vec4<f32>,
+    fur_root: vec4<f32>,
+    fur_tip: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -140,7 +142,11 @@ fn vs_main_instanced(v: VsIn, inst: InstIn) -> VsOut {
     o.view_depth = -vp.z;
     o.view_pos = vp;
     // Paint is stored as the sRGB color the user picked; shade in linear.
-    o.paint = pow(unpack(v.paint), vec3<f32>(2.2));
+    if (piece.fur_root.w > 0.5) {
+        o.paint = mix(piece.fur_root.rgb, piece.fur_tip.rgb, clamp(v.position.y, 0.0, 1.0));
+    } else {
+        o.paint = pow(unpack(v.paint), vec3<f32>(2.2));
+    }
     o.world_pos = wp;
     o.world_normal = wn;
     return o;
@@ -501,11 +507,16 @@ fn fs_main(
     // painted area. Now the edge eases from the material into the color.
     let color_map = piece.material.w > 0.5;
     let paint_w = smoothstep(0.0, 0.9, distance(i.paint, vec3<f32>(1.0))) * u.floor_center.z;
-    if (paint_w > 0.0) {
+    let has_fur_colors = piece.fur_root.w > 0.5;
+    if (paint_w > 0.0 && !has_fur_colors) {
         let lum = dot(color, vec3<f32>(0.299, 0.587, 0.114));
         color = mix(color, i.paint * lum * (1.0 + 0.6 * paint_w), paint_w);
     }
-    if (piece.flags.x > 0.5) {
+    if (has_fur_colors) {
+        let lum = dot(color, vec3<f32>(0.299, 0.587, 0.114));
+        color = i.paint * lum;
+    }
+    if (piece.flags.x > 0.5 && !has_fur_colors) {
         var gc = i.group_color;
         //PRIM gc = face_colors[prim];
         let g = unpack(gc);

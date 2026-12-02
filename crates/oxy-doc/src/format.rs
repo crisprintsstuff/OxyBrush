@@ -45,6 +45,7 @@
 //!   triangle order. Older readers open the piece without the coat.
 //! - `FGR1` (optional, follows `FUR1`): guide roots and tangent headings,
 //!   followed by three weighted guide indices for each `FUR1` root.
+//! - `FCL1` (optional): sRGB root color and optional tip color for the latest piece.
 //! - `FRB1` (optional, follows `FUR1`): the prior surface point, normal,
 //!   and world guide heading of each paused coat root.
 //! - `INST` (optional, since 4.0.0-beta.12): surface instances on the
@@ -414,6 +415,14 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
             if let Some(source) = &coat.rebind_source {
                 sections.push((*b"FRB1", encode_fur_rebind(coat.topology, source)));
             }
+        }
+        if let Some(colors) = p.fur_colors {
+            let mut raw = vec![1];
+            raw.extend_from_slice(&colors.root);
+            if let Some(tip) = colors.tip {
+                raw.extend_from_slice(&tip);
+            }
+            sections.push((*b"FCL1", raw));
         }
         if p.instancers.iter().any(|ins| ins.settings.place.needs_ins3()) {
             let legacy: Vec<_> = p.instancers.iter().filter(|ins| !ins.settings.place.extended()).cloned().collect();
@@ -884,12 +893,16 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
         let packed_len = r.u64()?;
         let crc = r.u32()?;
         let morph = &tag == b"OMPH";
-        if !morph && raw_len > MAX_SECTION_BYTES {
+        let fur_colors = &tag == b"FCL1";
+        if !morph && !fur_colors && raw_len > MAX_SECTION_BYTES {
             return Err(Error::Corrupt("section too large".into()));
         }
         let packed = r.take(usize::try_from(packed_len).map_err(|_| truncated())?)?;
         if morph && raw_len > (MORPH_HEADER_BYTES + 1 + MAX_MORPH_VERTICES * MORPH_PROJECTED_BYTES) as u64 {
             log::warn!("ignoring oversized OxyMorph session");
+            continue;
+        }
+        if fur_colors && (!matches!(raw_len, 4 | 7) || scene.pieces.is_empty()) {
             continue;
         }
         if &tag == b"REFI"
@@ -901,15 +914,15 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
         }
         let raw = match lz4_flex::block::decompress(packed, raw_len as usize) {
             Ok(raw) => raw,
-            Err(_) if morph => {
-                log::warn!("ignoring damaged OxyMorph session");
+            Err(_) if morph || fur_colors => {
+                log::warn!("ignoring damaged {} section", String::from_utf8_lossy(&tag));
                 continue;
             }
             Err(e) => return Err(Error::Corrupt(format!("decompression failed: {e}"))),
         };
         if crc32fast::hash(&raw) != crc {
-            if morph {
-                log::warn!("ignoring OxyMorph session with a bad checksum");
+            if morph || fur_colors {
+                log::warn!("ignoring {} section with a bad checksum", String::from_utf8_lossy(&tag));
                 continue;
             }
             return Err(Error::Corrupt(format!("checksum mismatch in {} section", String::from_utf8_lossy(&tag))));
@@ -1202,6 +1215,19 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
                         Ok(groom) => std::sync::Arc::make_mut(coat).groom = Some(groom),
                         Err(e) => log::warn!("ignoring a damaged fur groom: {e}"),
                     }
+                }
+            }
+            b"FCL1" => {
+                // FCL1 v1: version, sRGB8 root, and optional sRGB8 tip.
+                let colors = match raw.as_slice() {
+                    [1, r, g, b] => Some(oxy_mesh::fur::Colors { root: [*r, *g, *b], tip: None }),
+                    [1, r, g, b, tr, tg, tb] => {
+                        Some(oxy_mesh::fur::Colors { root: [*r, *g, *b], tip: Some([*tr, *tg, *tb]) })
+                    }
+                    _ => None,
+                };
+                if let (Some(piece), Some(colors)) = (scene.pieces.last_mut(), colors) {
+                    piece.fur_colors = Some(colors);
                 }
             }
             b"FRB1" => {
@@ -2505,6 +2531,7 @@ fn decode_piece(raw: &[u8]) -> Result<PieceData> {
         material: None,
         instancers: Vec::new(),
         fur: None,
+        fur_colors: None,
         parent: None,
         link: None,
         own_level: None,
@@ -2905,6 +2932,30 @@ mod tests {
     }
 
     #[test]
+    fn fur_colors_round_trip_and_a_bad_color_section_keeps_the_coat() {
+        use oxy_mesh::fur::{Coat, Colors, Settings};
+
+        let mut scene = sample();
+        let piece = &mut scene.pieces[0];
+        let coat = Coat::generate(&piece.mesh, Settings::for_span(2.0));
+        piece.fur = Some(coat.clone().into());
+        for tip in [None, Some([223, 180, 162])] {
+            let colors = Colors { root: [62, 24, 37], tip };
+            scene.pieces[0].fur_colors = Some(colors);
+            let mut bytes = encode(&scene);
+            let decoded = decode(&bytes).unwrap();
+            assert_eq!(decoded.pieces[0].fur_colors, Some(colors));
+            assert_eq!(decoded.pieces[0].fur.as_deref(), Some(&coat));
+
+            let tag = bytes.windows(4).position(|w| w == b"FCL1").unwrap();
+            bytes[tag + 20] ^= 1; // Damage only the color section's checksum.
+            let decoded = decode(&bytes).unwrap();
+            assert_eq!(decoded.pieces[0].fur_colors, None);
+            assert_eq!(decoded.pieces[0].fur.as_deref(), Some(&coat));
+        }
+    }
+
+    #[test]
     fn combed_fur_round_trips_and_a_damaged_groom_keeps_the_coat() {
         use oxy_mesh::Mesh;
         use oxy_mesh::fur::{Coat, Settings};
@@ -2993,6 +3044,7 @@ mod tests {
                     material: None,
                     instancers: Vec::new(),
                     fur: None,
+                    fur_colors: None,
                     parent: None,
                     link: None,
                     own_level: None,
@@ -3014,6 +3066,7 @@ mod tests {
                     material: None,
                     instancers: Vec::new(),
                     fur: None,
+                    fur_colors: None,
                     parent: None,
                     link: None,
                     own_level: None,
@@ -3216,6 +3269,7 @@ mod tests {
             material: None,
             instancers: Vec::new(),
             fur: None,
+            fur_colors: None,
             parent: None,
             link: None,
             own_level: None,
@@ -4017,6 +4071,7 @@ mod tests {
                 material: None,
                 instancers: Vec::new(),
                 fur: None,
+                fur_colors: None,
                 parent: None,
                 link: None,
                 own_level: None,

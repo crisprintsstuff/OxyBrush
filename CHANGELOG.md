@@ -4,6 +4,20 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Backface culling.** Hide back-facing viewport polygons from **View > Shading > Backface culling**. Off by default.
+- **Poly Edit.** **Faces > Flip Normals** reverses selected polygons in one undo step and preserves their triangulation and UVs.
+- **Fur color.** Set a solid coat color or separate root and tip colors in **Materials > Fur**. Colors save with the project and support Undo.
+
+### Changed
+
+- **Cloth Filter and Cloth Brush** are available directly in **Tools**. Stack signed Gravity, Inflate, Expand, Scale, and Pinch effects, then Apply or repeat the selected effect without leaving the filter. Choose base levels for subdivided colliders and opt into denser cloth meshes for the current session.
+
+### Fixed
+
+- **Cloth Filter.** Edge and face sweeps catch thin colliders and average overlapping corrections to prevent spikes. Preserve size better resists stretching during contact. [RFC 0065](docs/rfcs/0065-cloth-sculpting.md)
+
 ## [4.3.0] - 2026-12-02
 
 ### Added

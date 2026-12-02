@@ -66,6 +66,8 @@ pub struct Piece {
     pub instancers: Vec<Instancer>,
     /// The surface fur coat owned by this piece, stored in the FUR1 section.
     pub fur: Option<Arc<oxy_mesh::fur::Coat>>,
+    /// Independent viewport colors for any fur grown on this piece.
+    pub fur_colors: Option<oxy_mesh::fur::Colors>,
     /// The piece this piece is parented to, if any. Transforming the parent
     /// transforms this piece and all other descendants with it.
     pub parent: Option<u64>,
@@ -319,6 +321,7 @@ impl Piece {
             material: None,
             instancers: Vec::new(),
             fur: None,
+            fur_colors: None,
             parent: None,
             link: None,
             own_level: None,
@@ -412,6 +415,7 @@ impl Piece {
                     material: self.material.clone(),
                     instancers: Vec::new(),
                     fur: self.fur.clone(),
+                    fur_colors: self.fur_colors,
                     parent: None,
                     link: None,
                     own_level: None,
@@ -434,6 +438,7 @@ impl Piece {
                 material: self.material.clone(),
                 instancers: Vec::new(),
                 fur: self.fur.clone(),
+                fur_colors: self.fur_colors,
                 parent: None,
                 link: None,
                 own_level: None,
@@ -477,6 +482,8 @@ pub struct PieceData {
     /// [`Scene::to_data`], which knows the pieces' places in the list.
     pub instancers: Vec<SavedInstancer>,
     pub fur: Option<Arc<oxy_mesh::fur::Coat>>,
+    /// Independent viewport colors for any fur grown on this piece.
+    pub fur_colors: Option<oxy_mesh::fur::Colors>,
     /// The `PARN` section: parent piece index. Filled in by [`Scene::to_data`].
     pub parent: Option<u32>,
     /// The `LINK` section: the original's index and the transform, when
@@ -608,6 +615,7 @@ impl PieceData {
             material: self.material,
             instancers: Vec::new(),
             fur,
+            fur_colors: self.fur_colors,
             parent: None,
             link: None,
             own_level: self.own_level,
