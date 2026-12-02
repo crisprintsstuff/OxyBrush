@@ -15,6 +15,10 @@ each support Undo and Redo. Click **Comb** and drag on the surface to groom the
 coat. The current brush size and strength set its reach and influence. Release
 to record one undo step. Escape cancels a drag or leaves Comb when idle.
 
+**Coat color** gives the strands a solid color or a separate root and tip
+color. Color edits update the viewport, support Undo, and save in the optional
+`FCL1` project section with the piece.
+
 The piece owns its coat. Roots follow position edits and appear only on visible
 faces. Save and reopen the project to continue with the same roots. After a
 topology change the coat stays saved and the preview pauses. Use **Rebind coat**

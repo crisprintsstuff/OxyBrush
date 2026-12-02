@@ -5,7 +5,7 @@ use crate::instances::InstanceDraw;
 use glam::{Mat4, Vec2, Vec3};
 use oxy_doc::Piece;
 use oxy_history::Step;
-use oxy_mesh::fur::{Coat, CombSegment, Region, Settings};
+use oxy_mesh::fur::{Coat, Colors, CombSegment, Region, Settings};
 use oxy_mesh::{Aabb, Mesh, RayHit};
 use oxy_render::Camera;
 use oxy_topo::fur_bake;
@@ -351,6 +351,18 @@ impl Editor {
         });
     }
 
+    pub(crate) fn set_fur_colors(&mut self, colors: Option<Colors>, new_edit: bool) {
+        let Some(piece) = self.scene.try_active_mut() else { return };
+        if piece.fur_colors == colors {
+            return;
+        }
+        let previous = std::mem::replace(&mut piece.fur_colors, colors);
+        let piece = piece.id;
+        if new_edit {
+            self.history.record("Change fur color", Step::FurColors { piece, previous });
+        }
+    }
+
     fn remove_fur(&mut self) {
         self.pointer_up();
         let Some(piece) = self.scene.try_active_mut() else { return };
@@ -363,17 +375,58 @@ impl Editor {
     }
 }
 
+fn color_controls(ui: &mut egui::Ui, ed: &mut Editor, before: Option<Colors>, key: egui::Id) {
+    let mut custom = before.is_some();
+    let mut colors = before.unwrap_or(Colors { root: [111, 70, 48], tip: None });
+    ui.strong("Coat color");
+    ui.checkbox(&mut custom, "Custom color").on_hover_text("Give the fur a color independent of the piece material.");
+    if custom {
+        ui.horizontal(|ui| {
+            ui.label(if colors.tip.is_some() { "Root color" } else { "Color" });
+            ui.color_edit_button_srgb(&mut colors.root);
+        });
+        let mut gradient = colors.tip.is_some();
+        if ui.checkbox(&mut gradient, "Separate tip color").changed() {
+            colors.tip = gradient.then_some(colors.root);
+        }
+        if let Some(tip) = &mut colors.tip {
+            ui.horizontal(|ui| {
+                ui.label("Tip color");
+                ui.color_edit_button_srgb(tip);
+            });
+        }
+    }
+    let value = custom.then_some(colors);
+    let key = key.with("color_drag");
+    let gesture = ui.ctx().dragged_id();
+    if before != value {
+        let revision = ed.history.revision();
+        let prior = ui.data(|data| data.get_temp::<(egui::Id, u64, Option<Colors>)>(key));
+        // A continuous picker drag updates the viewport but adds just one undo step.
+        let first = gesture.is_none_or(|id| prior != Some((id, revision, before)));
+        ed.set_fur_colors(value, first);
+        if let Some(id) = gesture {
+            let revision = ed.history.revision();
+            ui.data_mut(|data| data.insert_temp(key, (id, revision, value)));
+        }
+    }
+    if gesture.is_none() {
+        ui.data_mut(|data| data.remove::<(egui::Id, u64, Option<Colors>)>(key));
+    }
+}
+
 pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
     const VISIBLE_FACES: &str = "Visible faces";
     let Some(piece) = ed.scene.try_active() else { return };
     let stored = piece.fur.as_ref().map(|coat| coat.settings);
+    let colors = piece.fur_colors;
     let editable = !piece.is_spheres() && piece.multires.is_none() && piece.link.is_none();
     if !editable && stored.is_none() {
         ui.label("Select a sculpt piece at a single subdivision level to grow fur.");
         return;
     }
     let span = piece.mesh.bounds().extent().max_element().max(0.001);
-    let key = ui.scope_id().with(("fur_settings", piece.id));
+    let key = ui.scope_id().with(("fur_settings", ed.id, piece.id));
     let mut draft = ui
         .data_mut(|data| data.get_temp::<(Option<Settings>, Settings)>(key))
         .filter(|(original, _)| *original == stored)
@@ -467,6 +520,8 @@ pub fn section(ui: &mut egui::Ui, ed: &mut Editor, busy: bool) {
             ed.remove_fur();
         }
     });
+    ui.separator();
+    ui.add_enabled_ui(!busy && editable, |ui| color_controls(ui, ed, colors, key));
     if stored.is_some() {
         ui.collapsing("Print bake", |ui| {
             ui.label("Creates a solid piece and hides the groomed source.");

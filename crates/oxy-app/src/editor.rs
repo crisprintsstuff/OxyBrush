@@ -1473,6 +1473,7 @@ pub struct Editor {
     pub show_deform: bool,
     pub(crate) cloth: Option<crate::cloth_ui::Session>,
     pub(crate) cloth_brush: bool,
+    pub(crate) cloth_dense: bool,
     pub deform: crate::deform_ui::DeformSettings,
     /// The Color Filter window: whole-piece vertex color adjustments.
     pub show_color_filter: bool,
@@ -1883,6 +1884,7 @@ impl Default for Editor {
             show_deform: false,
             cloth: None,
             cloth_brush: false,
+            cloth_dense: false,
             deform: Default::default(),
             show_color_filter: false,
             color_filter_use_mask: true,
@@ -2375,6 +2377,7 @@ impl Editor {
             update_skip: self.updater.skip.clone(),
             update_beta_skip: self.updater.beta_skip.clone(),
             flat_shading: self.view.flat_shading,
+            backface_culling: self.view.backface_culling,
             hard_edge_angle: self.view.hard_edge_angle,
             show_vertex_color: self.view.show_vertex_color,
             inactive_look: self.view.inactive_look,
@@ -2706,6 +2709,7 @@ impl Editor {
         self.updater.skip = s.update_skip.clone();
         self.updater.beta_skip = s.update_beta_skip.clone();
         self.view.flat_shading = s.flat_shading;
+        self.view.backface_culling = s.backface_culling;
         self.view.hard_edge_angle = s.hard_edge_angle;
         self.view.show_vertex_color = s.show_vertex_color;
         self.view.inactive_look = s.inactive_look;
@@ -3029,6 +3033,19 @@ impl Editor {
             return;
         }
         let cloth_modifiers = self.active_modifiers();
+        if self.cloth_picking_pinch() {
+            let nav = self.keymap.nav_action(NavButton::Left, cloth_modifiers);
+            if nav.is_none()
+                && !cloth_modifiers.ctrl
+                && !cloth_modifiers.shift
+                && !cloth_modifiers.alt
+                && self.cloth_pick_pinch_point(p)
+            {
+                return;
+            }
+            self.drag = self.drag_for_nav(nav.or(Some(NavAction::Orbit)), button);
+            return;
+        }
         if self.cloth_brush
             && !cloth_modifiers.ctrl
             && !cloth_modifiers.shift
@@ -7345,7 +7362,14 @@ impl Editor {
         let material = src.material.clone();
         let name = self.scene.unique_name(&base);
         self.add_piece(
-            Piece { parent: src.parent, symmetry_center, multires, material, ..Piece::new(name.clone(), mesh) },
+            Piece {
+                parent: src.parent,
+                symmetry_center,
+                multires,
+                material,
+                fur_colors: src.fur_colors,
+                ..Piece::new(name.clone(), mesh)
+            },
             if reflection.is_some() { "Mirror duplicate" } else { "Duplicate" },
         );
         self.status = format!("Created {name}");
@@ -15447,6 +15471,33 @@ mod tests {
     }
 
     #[test]
+    fn fur_color_changes_are_undoable_without_replacing_the_coat() {
+        use oxy_mesh::fur::{Coat, Colors, Settings};
+
+        let mut e = editor();
+        let piece = e.scene.active_mut();
+        let coat = Arc::new(Coat::generate(&piece.mesh.to_data(), Settings::for_span(2.0)));
+        piece.fur = Some(Arc::clone(&coat));
+
+        let solid = Colors { root: [69, 40, 22], tip: None };
+        let gradient = Colors { tip: Some([226, 145, 76]), ..solid };
+        e.set_fur_colors(Some(solid), true);
+        e.set_fur_colors(Some(gradient), false);
+        assert_eq!(e.scene.active().fur_colors, Some(gradient));
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur_colors, None);
+        assert!(!e.can_undo());
+        e.redo_scene();
+        assert_eq!(e.scene.active().fur_colors, Some(gradient));
+        assert!(Arc::ptr_eq(e.scene.active().fur.as_ref().unwrap(), &coat));
+
+        let saved = format::decode(&format::encode(&e.scene_data())).unwrap();
+        let reopened = Scene::from_data(saved).unwrap();
+        assert_eq!(reopened.active().fur_colors, Some(gradient));
+        assert_eq!(reopened.active().fur.as_ref().unwrap().roots.len(), coat.roots.len());
+    }
+
+    #[test]
     fn grow_fur_is_undoable_and_preserves_roots_across_save_and_reopen() {
         let mut e = editor();
         use oxy_mesh::fur::Settings;
@@ -17933,6 +17984,7 @@ mod tests {
             update_skip: "1.2.3".into(),
             update_beta_skip: "1.2.4-beta.1".into(),
             flat_shading: true,
+            backface_culling: true,
             hard_edge_angle: 75.0,
             show_vertex_color: false,
             inactive_look: oxy_render::InactiveLook::Tint,
@@ -18027,6 +18079,8 @@ mod tests {
         // Reset does not put the other preferences back.
         assert_eq!(e.layout, UiLayout::Touch);
         assert!(e.view.flat_shading);
+        assert!(e.view.backface_culling);
+        assert!(e.settings().backface_culling);
         assert_eq!(e.view.hard_edge_angle, 75.0);
         assert!(!e.view.show_vertex_color);
         assert_eq!(e.view.inactive_look, oxy_render::InactiveLook::Tint);

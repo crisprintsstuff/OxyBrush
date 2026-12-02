@@ -1105,6 +1105,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     crate::tube_ui::overlay(ui, ed, canvas);
     crate::oxyspheres_ui::overlay(ui, ed, canvas);
     crate::retopo_ui::overlay(ui, ed, canvas);
+    crate::cloth_ui::overlay(ui, ed, canvas);
     crate::polyedit_ui::overlay(ui, ed, canvas);
     draw_poly_area_outline(ui, ed, canvas);
     remesh_density_overlay(ui, ed, canvas);
@@ -4593,6 +4594,10 @@ fn shading_controls(ui: &mut Ui, ed: &mut Editor) {
     );
     hard_edge_angle_slider(ui, &mut ed.view.hard_edge_angle);
     tips::check(ui, &mut ed.view.flat_shading, "Flat shading", Cmd::FlatShading);
+    tips::hover(
+        ui.checkbox(&mut ed.view.backface_culling, "Backface culling"),
+        "Hide mesh faces that point away from the camera. Glass and surface instances use their own shading.",
+    );
     tips::check(ui, &mut ed.view.show_vertex_color, "Show vertex color", Cmd::ShowVertexColor);
     tips::check(ui, &mut ed.view.lighting.enabled, "Light the viewport", Cmd::LightViewport);
     if tips::button(ui, "Lights…", Cmd::LightsWindow).clicked() {
@@ -5784,6 +5789,17 @@ fn mesh_actions(ui: &mut Ui, ed: &mut Editor, busy: bool) {
 fn tool_actions(ui: &mut Ui, ed: &mut Editor, busy: bool) {
     if tips::button(ui, "Deform…", Cmd::DeformWindow).clicked() {
         ed.show_deform = true;
+    }
+    if tips::button(ui, "Cloth Filter…", Cmd::ClothFilter).clicked() {
+        ed.cloth_open();
+    }
+    if tips::hover(ui.selectable_label(ed.cloth_brush, "Cloth Brush"), Cmd::ClothBrush.tip_in(&ed.keymap)).clicked() {
+        ed.cloth_toggle_brush();
+    }
+    if tips::hover(ui.selectable_label(ed.cloth_dense, "Allow dense cloth meshes"), Cmd::DenseCloth.tip_in(&ed.keymap))
+        .clicked()
+    {
+        ed.cloth_toggle_dense();
     }
     if tips::button(ui, "Surface Noise…", Cmd::SurfaceNoiseWindow).clicked() {
         ed.surface_noise_open();

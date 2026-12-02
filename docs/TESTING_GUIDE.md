@@ -53,7 +53,7 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 
 ## 4.2.4 smoke test
 
-1. **Cloth.** Mask one edge of a single-level sheet and drape it over a separate piece with **Tools > Deform > Cloth Filter**. Apply, undo, and pull a local fold with **Cloth Brush**.
+1. **Cloth.** Mask one edge of a single-level sheet and drape it over a separate piece with **Tools > Cloth Filter…**. Apply, undo, and pull a local fold with **Cloth Brush**.
 2. **Scale Cover.** Place scattered plates, enable **Vary along axis**, and set different size and spacing values at the ends. Save and reopen the project to verify the gradient. Try size and spacing down to 0.05%.
 3. **OxySpheres.** Build a branched quad base mesh with several fingers. Inspect the junctions in wireframe and subdivide once to check how the branch loops smooth.
 4. **Sculpting and viewport.** Grow partial masks and visibility across disconnected islands. Undo and redo points while building a Retopology cage. Run a tiled Curve stroke and toggle **View > Shading > Anti-aliasing**.

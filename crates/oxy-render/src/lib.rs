@@ -99,6 +99,9 @@ struct PieceUniforms {
     glass_tint: [f32; 4],
     /// Roughness, encoded frost seed, absorption, and exit refraction.
     glass_surface: [f32; 4],
+    /// Linear strand colors. Root alpha enables the override.
+    fur_root: [f32; 4],
+    fur_tip: [f32; 4],
 }
 
 /// How pieces other than the active one are shown when there are several
@@ -223,6 +226,8 @@ pub struct ViewSettings {
     /// Shade each triangle flat (faceted) instead of smoothing normals
     /// across the surface.
     pub flat_shading: bool,
+    /// Cull back faces on ordinary viewport meshes.
+    pub backface_culling: bool,
     /// Hard edges: faces meeting at more than this angle (degrees) get
     /// their own normals at the shared corner. 180 keeps every edge smooth.
     /// A view setting only: it is not stored in the project.
@@ -337,6 +342,7 @@ impl Default for ViewSettings {
             anti_aliasing: false,
             cavity: 0.6,
             flat_shading: false,
+            backface_culling: false,
             hard_edge_angle: DEFAULT_SPLIT_ANGLE_DEG,
             wireframe: false,
             wireframe_opacity: 0.7,
@@ -428,6 +434,8 @@ pub struct DrawItem {
     /// Display vertex colors as a diagnostic map on this item, independent
     /// of the viewport's paint, face-group and mask visibility settings.
     pub color_map: bool,
+    /// For an instanced strand mesh with local y from root (0) to tip (1).
+    pub fur_colors: Option<oxy_mesh::fur::Colors>,
     pub glass: Option<GlassMaterial>,
 }
 
@@ -506,6 +514,7 @@ struct GpuMesh {
 
 pub struct ViewportRenderer {
     pipeline: wgpu::RenderPipeline,
+    pipeline_culled: wgpu::RenderPipeline,
     wireframe_pipeline: wgpu::RenderPipeline,
     modeling: modeling::ModelingPass,
     /// The same three for instanced items (surface instances), so ordinary
@@ -721,7 +730,7 @@ impl ViewportRenderer {
         let piece_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("oxy piece layout"),
             entries: &[
-                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -828,47 +837,49 @@ impl ViewportRenderer {
             blend: None,
             write_mask: wgpu::ColorWrites::RED,
         })];
-        let make_pipeline = |entry: &'static str, fragment, instanced: bool, layout: &wgpu::PipelineLayout| {
-            let (targets, cull_mode) = match fragment {
-                "fs_glass" => (&mesh_targets[..1], None),
-                "fs_glass_back" => (&glass_back_targets[..], Some(wgpu::Face::Front)),
-                "fs_glass_exit" => (&mesh_targets[1..], Some(wgpu::Face::Front)),
-                _ => (&mesh_targets[..], None),
+        let make_pipeline =
+            |entry: &'static str, fragment, instanced: bool, layout: &wgpu::PipelineLayout, cull_back: bool| {
+                let (targets, cull_mode) = match fragment {
+                    "fs_glass" => (&mesh_targets[..1], None),
+                    "fs_glass_back" => (&glass_back_targets[..], Some(wgpu::Face::Front)),
+                    "fs_glass_exit" => (&mesh_targets[1..], Some(wgpu::Face::Front)),
+                    _ => (&mesh_targets[..], cull_back.then_some(wgpu::Face::Back)),
+                };
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("oxy viewport pipeline"),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        buffers: if instanced { &buffers_pipeline[..] } else { &buffers_pipeline[..1] },
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fragment),
+                        compilation_options: Default::default(),
+                        targets,
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
             };
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("oxy viewport pipeline"),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    buffers: if instanced { &buffers_pipeline[..] } else { &buffers_pipeline[..1] },
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets,
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let pipeline = make_pipeline("vs_main", "fs_main", false, &pipeline_layout);
-        let pipeline_instanced = make_pipeline("vs_main_instanced", "fs_main", true, &pipeline_layout);
+        let pipeline = make_pipeline("vs_main", "fs_main", false, &pipeline_layout, false);
+        let pipeline_culled = make_pipeline("vs_main", "fs_main", false, &pipeline_layout, true);
+        let pipeline_instanced = make_pipeline("vs_main_instanced", "fs_main", true, &pipeline_layout, false);
 
         // Floor grid: a quad drawn after the pieces, blended over the color
         // target and depth-tested (not written), so the model hides it. It
@@ -1012,10 +1023,10 @@ impl ViewportRenderer {
             bind_group_layouts: &[Some(&layout), Some(&piece_layout), Some(&post_layout)],
             immediate_size: 0,
         });
-        let glass_back_pipeline = make_pipeline("vs_glass_back", "fs_glass_back", false, &pipeline_layout);
-        let glass_exit_pipeline = make_pipeline("vs_glass_exit", "fs_glass_exit", false, &pipeline_layout);
-        let glass_pipeline = make_pipeline("vs_main", "fs_glass", false, &glass_layout);
-        let glass_pipeline_instanced = make_pipeline("vs_main_instanced", "fs_glass", true, &glass_layout);
+        let glass_back_pipeline = make_pipeline("vs_glass_back", "fs_glass_back", false, &pipeline_layout, false);
+        let glass_exit_pipeline = make_pipeline("vs_glass_exit", "fs_glass_exit", false, &pipeline_layout, false);
+        let glass_pipeline = make_pipeline("vs_main", "fs_glass", false, &glass_layout, false);
+        let glass_pipeline_instanced = make_pipeline("vs_main_instanced", "fs_glass", true, &glass_layout, false);
         let post_pipeline = |label, entry, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -1164,6 +1175,7 @@ impl ViewportRenderer {
             shadow_matrices,
             shadow_group,
             pipeline,
+            pipeline_culled,
             wireframe_pipeline,
             modeling: modeling::ModelingPass::new(device, &background_layout, &wireframe_shader, color_format),
             pipeline_instanced,
@@ -1885,10 +1897,25 @@ impl ViewportRenderer {
                 let inactive_color = [c[0], c[1], c[2], 0.0];
                 let (glass_tint, glass_surface) =
                     item.glass.map_or(([0.0; 4], [0.0; 4]), |glass| glass.uniforms(item.instances.is_some()));
+                let (fur_root, fur_tip) = item.fur_colors.map_or(([0.0; 4], [0.0; 4]), |colors| {
+                    let linear = |rgb: [u8; 3]| {
+                        let [r, g, b] = rgb.map(|value| (f32::from(value) / 255.0).powf(2.2));
+                        [r, g, b, 1.0]
+                    };
+                    (linear(colors.root), linear(colors.tip.unwrap_or(colors.root)))
+                });
                 queue.write_buffer(
                     &gpu.piece_uniforms,
                     0,
-                    bytemuck::bytes_of(&PieceUniforms { flags, material, inactive_color, glass_tint, glass_surface }),
+                    bytemuck::bytes_of(&PieceUniforms {
+                        flags,
+                        material,
+                        inactive_color,
+                        glass_tint,
+                        glass_surface,
+                        fur_root,
+                        fur_tip,
+                    }),
                 );
             }
         }
@@ -1949,7 +1976,8 @@ impl ViewportRenderer {
         let draw_xray = opacity > 0.0 && items.iter().any(ghosted);
         let draw_glass = items.iter().any(refractive);
         let draw_modeling = self.modeling.shown(items.iter().filter(|item| !ghosted(item) || opacity > 0.0));
-        let mesh_pipelines = [&self.pipeline, &self.pipeline_instanced];
+        let mesh_pipeline = if settings.backface_culling { &self.pipeline_culled } else { &self.pipeline };
+        let mesh_pipelines = [mesh_pipeline, &self.pipeline_instanced];
         let all_wires = settings.wireframe && settings.wireframe_opacity > 0.001;
         // 0. Shadow maps: the opaque pieces, depth only, from each light.
         for (i, _) in shadows.iter().enumerate() {
