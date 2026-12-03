@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cloth Filter.** Gravity and resistance controls stay in place as effects activate. Gravity displays small values with at least two decimal places.
+
 ## [4.5.0] - 2026-12-02
 
 ### Added
