@@ -8,6 +8,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 - **Smooth brush.** Type a strength up to 4.00 for additional smoothing passes. Surface mode smooths bumps with less shrinkage. Shift uses the same Smooth settings.
 - **Retopology.** Mirror Strokes, Draw Strip, and Contour across X with shared seam vertices. Start a strip on an open cage edge to snap it in place, or use Edge slide to move an edge or loop along the reference surface.
+- **Fur grooming.** Use Grab, Smooth, and Pinch to shape the coat. Scissors, Razor, and Extend edit local strand lengths. Tight spacing can grow up to 60,000 strands per coat.
 
 ### Fixed
 
