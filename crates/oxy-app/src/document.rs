@@ -60,6 +60,8 @@ pub struct Document {
 
     // Camera & View
     pub camera: Camera,
+    pub(crate) shot_view: bool,
+    pub(crate) shot_edit_before: Option<oxy_doc::cameras::ShotCameras>,
     pub(crate) snap_orbit: Option<(f32, f32)>,
     /// Camera for the inactive split-view pane ([RFC 0054](../../../docs/rfcs/0054-split-view.md)).
     /// Swapped with [`Self::camera`] when the active pane changes so existing
@@ -233,6 +235,8 @@ impl Document {
             light_active: None,
             proxies: Default::default(),
             camera,
+            shot_view: false,
+            shot_edit_before: None,
             snap_orbit: None,
             camera_other: camera,
             snap_orbit_other: None,
@@ -384,6 +388,7 @@ impl Document {
             || self.alphas_unsaved
             || self.pieces_unsaved
             || self.morph_unsaved
+            || self.shot_edit_before.is_some()
     }
 
     pub(crate) fn needs_autosave(&self) -> bool {

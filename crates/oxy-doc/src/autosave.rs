@@ -270,6 +270,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         a.start(scene.clone());
@@ -323,6 +324,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
 
@@ -391,6 +393,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         let origin = PathBuf::from("/tmp/project_one.oxb");

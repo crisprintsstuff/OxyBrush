@@ -7,6 +7,8 @@
 //!
 //! All integers are little-endian. Sections:
 //! - `META`: UTF-8 `key=value` lines (`app`, `active`).
+//! - `CAMR` (optional): saved presentation cameras. See `encode_cameras`.
+//! - `PLIT` (optional, after `CAMR`): u32 IDs of shots that use viewport lights in Beta Presentation.
 //! - `PIEC`: one piece: `name_len:u32 name:utf8 visible:u8 vcount:u32
 //!   tcount:u32 positions:f32*3v triangles:u32*3t mask:f32*v groups:u32*t
 //!   hidden:u8*t`.
@@ -555,6 +557,19 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
     if let Some(morph) = &scene.oxymorph {
         sections.push((*b"OMPH", encode_morph(morph)));
     }
+    if !scene.cameras.shots.is_empty() {
+        sections.push((*b"CAMR", encode_cameras(&scene.cameras)));
+        let viewport_lit: Vec<_> = scene
+            .cameras
+            .shots
+            .iter()
+            .filter(|shot| shot.use_viewport_lights)
+            .flat_map(|shot| shot.id.to_le_bytes())
+            .collect();
+        if !viewport_lit.is_empty() {
+            sections.push((*b"PLIT", viewport_lit));
+        }
+    }
 
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -640,6 +655,93 @@ impl<'a> Reader<'a> {
     fn check(&self, count: usize, size: usize) -> Result<()> {
         if count.checked_mul(size).is_none_or(|n| n > self.remaining()) { Err(truncated()) } else { Ok(()) }
     }
+}
+
+/// CAMR v1: version, selected id (0 for none), and camera count as u32.
+/// Each record has id, UTF-8 name length/name, output width/height, and a
+/// flag byte (bit 0 orthographic, bit 1 depth of field). The remaining
+/// fields are f32 in the order below, with angles in radians.
+fn encode_cameras(cameras: &crate::cameras::ShotCameras) -> Vec<u8> {
+    let mut b = Vec::new();
+    for v in [1, cameras.selected.unwrap_or(0), cameras.shots.len() as u32] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    for shot in &cameras.shots {
+        b.extend_from_slice(&shot.id.to_le_bytes());
+        b.extend_from_slice(&(shot.name.len() as u32).to_le_bytes());
+        b.extend_from_slice(shot.name.as_bytes());
+        for side in shot.output {
+            b.extend_from_slice(&side.to_le_bytes());
+        }
+        b.push(u8::from(shot.orthographic) | (u8::from(shot.depth_of_field) << 1));
+        for v in [
+            shot.target.x,
+            shot.target.y,
+            shot.target.z,
+            shot.distance,
+            shot.yaw,
+            shot.pitch,
+            shot.roll,
+            shot.focal_mm,
+            shot.ortho_height,
+            shot.focus_depth,
+            shot.f_number,
+            shot.exposure,
+            shot.scene_unit_mm,
+        ] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    b
+}
+
+fn decode_cameras(data: &[u8]) -> Option<crate::cameras::ShotCameras> {
+    use crate::cameras::{MAX_SHOT_NAME, MAX_SHOTS, Shot, ShotCameras};
+
+    let mut r = Reader { data, pos: 0 };
+    if r.u32().ok()? != 1 {
+        return None;
+    }
+    let selected = r.u32().ok()?;
+    let count = r.u32().ok()? as usize;
+    if count > MAX_SHOTS {
+        return None;
+    }
+    let mut shots = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = r.u32().ok()?;
+        let len = r.u32().ok()? as usize;
+        if len > MAX_SHOT_NAME {
+            return None;
+        }
+        let name = std::str::from_utf8(r.take(len).ok()?).ok()?.to_owned();
+        let output = [r.u32().ok()?, r.u32().ok()?];
+        let flags = r.u8().ok()?;
+        if flags & !3 != 0 {
+            return None;
+        }
+        shots.push(Shot {
+            id,
+            name,
+            output,
+            orthographic: flags & 1 != 0,
+            depth_of_field: flags & 2 != 0,
+            use_viewport_lights: false,
+            target: Vec3::new(r.f32().ok()?, r.f32().ok()?, r.f32().ok()?),
+            distance: r.f32().ok()?,
+            yaw: r.f32().ok()?,
+            pitch: r.f32().ok()?,
+            roll: r.f32().ok()?,
+            focal_mm: r.f32().ok()?,
+            ortho_height: r.f32().ok()?,
+            focus_depth: r.f32().ok()?,
+            f_number: r.f32().ok()?,
+            exposure: r.f32().ok()?,
+            scene_unit_mm: r.f32().ok()?,
+        });
+    }
+    let cameras = ShotCameras { shots, selected: (selected != 0).then_some(selected) };
+    (r.remaining() == 0 && cameras.valid()).then_some(cameras)
 }
 
 /// The `ARMS` section (see the module docs).
@@ -906,7 +1008,9 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
         let crc = r.u32()?;
         let morph = &tag == b"OMPH";
         let fur_colors = &tag == b"FCL1";
-        if !morph && !fur_colors && raw_len > MAX_SECTION_BYTES {
+        let cameras = &tag == b"CAMR";
+        let camera_lights = &tag == b"PLIT";
+        if !morph && !cameras && !fur_colors && !camera_lights && raw_len > MAX_SECTION_BYTES {
             return Err(Error::Corrupt("section too large".into()));
         }
         let packed = r.take(usize::try_from(packed_len).map_err(|_| truncated())?)?;
@@ -915,6 +1019,14 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
             continue;
         }
         if fur_colors && (!matches!(raw_len, 4 | 7) || scene.pieces.is_empty()) {
+            continue;
+        }
+        if cameras && raw_len > (12 + crate::cameras::MAX_SHOTS * (69 + crate::cameras::MAX_SHOT_NAME)) as u64 {
+            log::warn!("ignoring oversized presentation camera section");
+            continue;
+        }
+        if camera_lights && (!raw_len.is_multiple_of(4) || raw_len > (4 * crate::cameras::MAX_SHOTS) as u64) {
+            log::warn!("ignoring malformed camera lighting preferences");
             continue;
         }
         if &tag == b"REFI"
@@ -926,14 +1038,14 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
         }
         let raw = match lz4_flex::block::decompress(packed, raw_len as usize) {
             Ok(raw) => raw,
-            Err(_) if morph || fur_colors => {
+            Err(_) if morph || cameras || fur_colors || camera_lights => {
                 log::warn!("ignoring damaged {} section", String::from_utf8_lossy(&tag));
                 continue;
             }
             Err(e) => return Err(Error::Corrupt(format!("decompression failed: {e}"))),
         };
         if crc32fast::hash(&raw) != crc {
-            if morph || fur_colors {
+            if morph || cameras || fur_colors || camera_lights {
                 log::warn!("ignoring {} section with a bad checksum", String::from_utf8_lossy(&tag));
                 continue;
             }
@@ -1399,6 +1511,17 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
             b"OMPH" => match decode_morph(&raw) {
                 Some(saved) => scene.oxymorph = Some(saved),
                 None => log::warn!("ignoring unsupported or damaged OxyMorph session"),
+            },
+            b"PLIT" => {
+                for id in raw.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes) {
+                    if let Some(shot) = scene.cameras.shots.iter_mut().find(|shot| shot.id == id) {
+                        shot.use_viewport_lights = true;
+                    }
+                }
+            }
+            b"CAMR" => match decode_cameras(&raw) {
+                Some(saved) => scene.cameras = saved,
+                None => log::warn!("ignoring unsupported or damaged presentation cameras"),
             },
             _ => log::warn!("skipping unknown section {:?}", String::from_utf8_lossy(&tag)),
         }
@@ -2837,6 +2960,43 @@ pub fn load(path: &Path) -> Result<SceneData> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn camera_setup_round_trips_and_a_damaged_camera_section_leaves_the_sculpt_readable() {
+        use crate::cameras::Shot;
+
+        let mut scene = sample();
+        scene.cameras.shots = vec![
+            Shot { id: 3, name: "Front study".into(), use_viewport_lights: true, ..Shot::default() },
+            Shot {
+                id: 7,
+                name: "Portrait".into(),
+                output: [1080, 1920],
+                roll: 0.1,
+                focus_depth: 2.5,
+                f_number: 2.8,
+                exposure: 1.5,
+                depth_of_field: true,
+                ..Shot::default()
+            },
+        ];
+        scene.cameras.selected = Some(7);
+        let mut bytes = encode(&scene);
+        let decoded = decode(&bytes).unwrap();
+        assert_eq!(decoded.cameras, scene.cameras);
+        assert_eq!(crate::Scene::from_data(decoded).unwrap().cameras, scene.cameras);
+        let lights = bytes.windows(4).rposition(|w| w == b"PLIT").unwrap();
+        let mut missing_lights = bytes.clone();
+        missing_lights[lights + 24] ^= 0xff;
+        let recovered = decode(&missing_lights).unwrap();
+        assert!(!recovered.cameras.shots[0].use_viewport_lights);
+        assert_eq!(recovered.cameras.active(), scene.cameras.active());
+        let at = bytes.windows(4).rposition(|w| w == b"CAMR").unwrap();
+        bytes[at + 28] ^= 0xff;
+        let recovered = decode(&bytes).unwrap();
+        assert!(recovered.cameras.shots.is_empty());
+        assert_eq!(recovered.pieces, scene.pieces);
+    }
+
+    #[test]
     fn an_oxymorph_section_is_optional_and_damage_leaves_pieces_readable() {
         use crate::{MorphBinding, MorphCamera, MorphView, SavedMorph};
         use oxy_mesh::morph::{MixBrush, MixWeight};
@@ -3169,6 +3329,7 @@ mod tests {
             active: 1,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         }
     }
@@ -3229,6 +3390,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         let bytes = encode(&data);
@@ -3276,6 +3438,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PLYC").count(), 1);
@@ -3308,6 +3471,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PLYC").count(), 0);
@@ -3373,6 +3537,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"STRK").count(), 1);
@@ -3443,6 +3608,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"CRSE").count(), 1);
@@ -3489,6 +3655,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PINS").count(), 1);
@@ -3508,6 +3675,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PINS").count(), 0);
@@ -3628,6 +3796,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBE").count(), 1);
@@ -3677,6 +3846,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBX").count(), 1);
@@ -3733,6 +3903,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBC").count(), 1);
@@ -3761,6 +3932,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert!(!bytes.windows(4).any(|w| w == b"TUBC"));
@@ -3804,6 +3976,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBP").count(), 1);
@@ -3867,6 +4040,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TPRC").count(), 1);
@@ -3889,6 +4063,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert!(!bytes.windows(4).any(|w| w == b"TPRC"));
@@ -4001,6 +4176,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         let bytes = encode(&scene);
@@ -4037,6 +4213,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         let mut reopened = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -4074,6 +4251,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         let bytes = encode(&scene);
@@ -4115,6 +4293,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         let bytes = encode(&scene);
@@ -4173,6 +4352,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         let points_at_theirs = |p: &Piece| {
@@ -4190,6 +4370,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         };
         let bytes = encode(&saved);
@@ -4245,6 +4426,7 @@ mod tests {
             active: 0,
             alphas: Vec::new(),
             references: Vec::new(),
+            cameras: Default::default(),
             oxymorph: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"MATL").count(), 1);
@@ -4394,8 +4576,14 @@ mod tests {
 
     #[test]
     fn an_empty_scene_saves_and_opens() {
-        let scene =
-            SceneData { pieces: Vec::new(), active: 0, alphas: Vec::new(), references: Vec::new(), oxymorph: None };
+        let scene = SceneData {
+            pieces: Vec::new(),
+            active: 0,
+            alphas: Vec::new(),
+            references: Vec::new(),
+            cameras: Default::default(),
+            oxymorph: None,
+        };
         let bytes = encode(&scene);
         let back = decode(&bytes).unwrap();
         assert!(back.pieces.is_empty());
