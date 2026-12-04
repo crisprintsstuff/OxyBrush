@@ -9,7 +9,8 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub const MAX_ROOTS: usize = instances::MAX_SCATTER_ROOTS;
+// Each root can become a guide, and groom influence indices are u16.
+pub const MAX_ROOTS: usize = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Region {
@@ -41,6 +42,10 @@ impl Settings {
         Self { region: Region::Whole, spacing: span * 0.025, length: span * 0.045, width: span * 0.0025, seed: 1 }
     }
 
+    fn strand_length(self, root: &Root) -> f32 {
+        self.length * (0.75 + 0.5 * instances::random(self.seed, root.key, 9))
+    }
+
     pub fn valid(self) -> bool {
         [self.spacing, self.length, self.width].into_iter().all(|value| value.is_finite() && value > 0.0)
     }
@@ -65,7 +70,16 @@ pub struct Coat {
     pub topology: u64,
     pub roots: Arc<[Root]>,
     pub groom: Option<Groom>,
+    pub lengths: Option<Arc<[f32]>>,
     pub rebind_source: Option<Arc<[RebindSample]>>,
+}
+
+/// Local strand length changes that leave the binding and groom intact.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LengthTool {
+    Scissors,
+    Razor,
+    Extend,
 }
 
 /// A saved root in the last compatible surface pose. Heading is in world
@@ -125,6 +139,38 @@ impl Frame {
     fn world(self, direction: Vec2) -> Vec3 {
         self.tangent * direction.x + self.bitangent() * direction.y
     }
+
+    fn local(self, heading: Vec3) -> Vec2 {
+        Vec2::new(heading.dot(self.tangent), heading.dot(self.bitangent()))
+    }
+}
+
+fn guide_offset(point: Vec3, segment: &CombSegment, swept: bool) -> Vec3 {
+    let motion = segment.to - segment.from;
+    let amount = if swept && motion.length_squared() > 1e-12 {
+        ((point - segment.from).dot(motion) / motion.length_squared()).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    segment.from + motion * amount - point
+}
+
+/// An anchored or swept brush footprint uses the root's position and side of the sculpt.
+fn guide_weight(pose: Frame, segment: &CombSegment, radius: f32, swept: bool) -> f32 {
+    if pose.normal.dot(segment.normal) <= 0.25 {
+        return 0.0;
+    }
+    let u = (guide_offset(pose.point, segment, swept).length() / radius).min(1.0);
+    (1.0 - u).powi(2) * (1.0 + 2.0 * u)
+}
+
+fn groom_dab_amount(sweep: &CombSegment, radius: f32) -> f32 {
+    (sweep.from.distance(sweep.to) / radius * 3.0).clamp(0.16, 0.55)
+}
+
+fn guide_mask(root: &Root, mesh: &Mesh) -> f32 {
+    let [a, b, c] = mesh.triangles[root.triangle as usize].map(|v| mesh.mask[v as usize]);
+    Vec3::new(a, b, c).dot(Vec3::from_array(root.weights)).clamp(0.0, 1.0)
 }
 
 fn frame(root: &Root, positions: &[Vec3], normals: &[Vec3], triangles: &[[u32; 3]]) -> Option<Frame> {
@@ -163,6 +209,7 @@ impl Coat {
                 &mesh.triangles,
                 &mesh.hidden,
                 ScatterOpts { spacing: settings.spacing, seed: settings.seed, mask, group, ..Default::default() },
+                MAX_ROOTS,
                 |triangle, anchor| Root {
                     triangle,
                     weights: [anchor.weights[0], anchor.weights[1], anchor.weights[2]],
@@ -177,6 +224,7 @@ impl Coat {
             topology: topology_signature(mesh.positions.len(), &mesh.triangles),
             roots: roots.into(),
             groom: None,
+            lengths: None,
             rebind_source: None,
         }
     }
@@ -256,11 +304,16 @@ impl Coat {
             return None;
         }
         let groom = self.groom.as_ref().and_then(|groom| rebind_groom(groom, &mapped, samples));
+        let lengths = self
+            .lengths
+            .as_ref()
+            .map(|lengths| lengths.iter().zip(&mapped).filter_map(|(&length, hit)| hit.map(|_| length)).collect());
         Some(Self {
             settings: self.settings,
             topology: topology_signature(mesh.vertex_count(), &mesh.triangles),
             roots: roots.into(),
             groom,
+            lengths,
             rebind_source: None,
         })
     }
@@ -401,6 +454,210 @@ impl Coat {
         changed
     }
 
+    /// Drag the guide tips from their original headings over a footprint
+    /// fixed at press time. Sweeps supply the drag and its symmetry copies.
+    pub fn grab_guides(
+        &mut self,
+        mesh: &Mesh,
+        sweeps: &[CombSegment],
+        initial: &Groom,
+        radius: f32,
+        strength: f32,
+    ) -> bool {
+        let Some(groom) = &mut self.groom else { return false };
+        if !radius.is_finite() || radius <= 0.0 || strength <= 0.0 {
+            return false;
+        }
+        let length = (self.settings.length * 0.64).max(1e-6);
+        let mut changed = false;
+        for ((&id, direction), &start) in groom.guide_roots.iter().zip(&mut groom.directions).zip(&initial.directions) {
+            let root = &self.roots[id as usize];
+            if mesh.hidden()[root.triangle as usize] {
+                continue;
+            }
+            let Some(pose) = frame(root, &mesh.positions, &mesh.normals, &mesh.triangles) else { continue };
+            let Some((sweep, weight)) = sweeps
+                .iter()
+                .map(|s| (s, guide_weight(pose, s, radius, false)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .filter(|(_, w)| *w > 0.0)
+            else {
+                continue;
+            };
+            let influence = weight * strength.clamp(0.0, 1.0) * (1.0 - guide_mask(root, mesh));
+            let delta = pose.local(sweep.to - sweep.from) * (influence / length);
+            let heading = (start + delta).clamp_length_max(1.0);
+            if heading.distance_squared(*direction) > 1e-8 {
+                *direction = heading;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Average each swept footprint in world space before updating any guide.
+    /// Masked guides help define that average, while their own headings stay fixed.
+    pub fn smooth_guides(&mut self, mesh: &Mesh, sweeps: &[CombSegment], radius: f32, strength: f32) -> bool {
+        let Some(groom) = &mut self.groom else { return false };
+        if !radius.is_finite() || radius <= 0.0 || strength <= 0.0 {
+            return false;
+        }
+        let poses: Vec<_> = groom
+            .guide_roots
+            .iter()
+            .map(|&id| {
+                let root = &self.roots[id as usize];
+                if mesh.hidden()[root.triangle as usize] {
+                    return None;
+                }
+                frame(root, &mesh.positions, &mesh.normals, &mesh.triangles)
+            })
+            .collect();
+        let averages: Vec<_> = sweeps
+            .iter()
+            .filter_map(|sweep| {
+                let (sum, weight) = poses
+                    .iter()
+                    .zip(&groom.directions)
+                    .filter_map(|(pose, direction)| {
+                        let pose = (*pose)?;
+                        let w = guide_weight(pose, sweep, radius, true);
+                        (w > 0.0).then(|| (pose.world(*direction) * w, w))
+                    })
+                    .fold((Vec3::ZERO, 0.0), |(sum, weight), (value, w)| (sum + value, weight + w));
+                (weight > 0.0).then(|| {
+                    let amount = groom_dab_amount(sweep, radius);
+                    (sweep, sum / weight, amount)
+                })
+            })
+            .collect();
+
+        let mut changed = false;
+        for ((&id, direction), pose) in groom.guide_roots.iter().zip(&mut groom.directions).zip(poses) {
+            let Some(pose) = pose else { continue };
+            let Some((target, weight)) = averages
+                .iter()
+                .map(|(sweep, average, amount)| (*average, *amount * guide_weight(pose, sweep, radius, true)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .filter(|(_, w)| *w > 0.0)
+            else {
+                continue;
+            };
+            let influence = weight * strength.clamp(0.0, 1.0) * (1.0 - guide_mask(&self.roots[id as usize], mesh));
+            let heading = direction.lerp(pose.local(target).clamp_length_max(1.0), influence);
+            if heading.distance_squared(*direction) > 1e-8 {
+                *direction = heading;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Lean guide tips toward the nearest point along the brush path. Each
+    /// guide responds to the strongest symmetry copy in a dab.
+    pub fn pinch_guides(&mut self, mesh: &Mesh, sweeps: &[CombSegment], radius: f32, strength: f32) -> bool {
+        let Some(groom) = &mut self.groom else { return false };
+        if !radius.is_finite() || radius <= 0.0 || strength <= 0.0 {
+            return false;
+        }
+        let length = (self.settings.length * 0.64).max(1e-6);
+        let sweeps: Vec<_> = sweeps.iter().map(|sweep| (sweep, groom_dab_amount(sweep, radius))).collect();
+        let mut changed = false;
+        for (&id, direction) in groom.guide_roots.iter().zip(&mut groom.directions) {
+            let root = &self.roots[id as usize];
+            if mesh.hidden()[root.triangle as usize] {
+                continue;
+            }
+            let Some(pose) = frame(root, &mesh.positions, &mesh.normals, &mesh.triangles) else { continue };
+            let Some((sweep, weight)) = sweeps
+                .iter()
+                .map(|&(sweep, amount)| (sweep, guide_weight(pose, sweep, radius, true) * amount))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .filter(|(_, weight)| *weight > 0.0)
+            else {
+                continue;
+            };
+            let target = (pose.local(guide_offset(pose.point, sweep, true)) / length).clamp_length_max(1.0);
+            let influence = weight * strength.clamp(0.0, 1.0) * (1.0 - guide_mask(root, mesh));
+            let heading = direction.lerp(target, influence);
+            if heading.distance_squared(*direction) > 1e-8 {
+                *direction = heading;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Edit rooted strand lengths on the same visible surface as the dab.
+    pub fn edit_lengths(
+        &mut self,
+        mesh: &Mesh,
+        sweeps: &[CombSegment],
+        radius: f32,
+        strength: f32,
+        tool: LengthTool,
+        target: f32,
+    ) -> bool {
+        if !radius.is_finite()
+            || radius <= 0.0
+            || !strength.is_finite()
+            || strength <= 0.0
+            || !target.is_finite()
+            || target < 0.0
+        {
+            return false;
+        }
+        let strength = strength.min(1.0);
+        let updates: Vec<_> = self
+            .roots
+            .par_iter()
+            .enumerate()
+            .filter_map(|(index, root)| {
+                if mesh.hidden()[root.triangle as usize] {
+                    return None;
+                }
+                let protection = guide_mask(root, mesh);
+                if protection >= 1.0 - f32::EPSILON {
+                    return None;
+                }
+                let tri = mesh.triangles[root.triangle as usize];
+                let point = interpolate(tri, root.weights, &mesh.positions);
+                let normal = interpolate(tri, root.weights, &mesh.normals).try_normalize()?;
+                let u = sweeps
+                    .iter()
+                    .filter(|sweep| normal.dot(sweep.normal) > 0.25)
+                    .map(|sweep| guide_offset(point, sweep, true).length() / radius)
+                    .fold(1.0, f32::min);
+                let influence = (1.0 - u).powi(2) * (1.0 + 2.0 * u) * strength * (1.0 - protection);
+                if influence <= 0.0 {
+                    return None;
+                }
+                let nominal = self.settings.strand_length(root);
+                let current = self.lengths.as_ref().map_or(nominal, |lengths| lengths[index]);
+                let blend = |desired| {
+                    if influence >= 1.0 { desired } else { current + (desired - current) * influence }
+                };
+                let next = match tool {
+                    LengthTool::Scissors => blend(target.min(current)),
+                    LengthTool::Razor => (current - nominal * influence).max(0.0),
+                    LengthTool::Extend => blend(target.max(current)),
+                };
+                (next != current).then_some((index, next))
+            })
+            .collect();
+        if updates.is_empty() {
+            return false;
+        }
+        let lengths = self
+            .lengths
+            .get_or_insert_with(|| self.roots.iter().map(|root| self.settings.strand_length(root)).collect());
+        let lengths = Arc::make_mut(lengths);
+        for (index, length) in updates {
+            lengths[index] = length;
+        }
+        true
+    }
+
     /// Called after checking the topology signature. Hidden faces are filtered
     /// at draw time so toggling visibility keeps the same roots.
     pub fn transforms(&self, mesh: &Mesh) -> Vec<Mat4> {
@@ -424,7 +681,9 @@ impl Coat {
             .iter()
             .enumerate()
             .filter_map(|(index, root)| {
-                if mesh.hidden().get(root.triangle as usize).copied()? {
+                let length =
+                    self.lengths.as_ref().map_or_else(|| settings.strand_length(root), |lengths| lengths[index]);
+                if length <= 0.0 || mesh.hidden().get(root.triangle as usize).copied()? {
                     return None;
                 }
                 let tri = mesh.triangles[root.triangle as usize];
@@ -451,7 +710,6 @@ impl Coat {
                     }
                 }
                 let right = up.cross(forward);
-                let length = settings.length * (0.75 + 0.5 * instances::random(settings.seed, root.key, 9));
                 Some(Mat4::from_cols(
                     (right * settings.width).extend(0.0),
                     (up * length).extend(0.0),
@@ -506,11 +764,111 @@ mod tests {
     use super::*;
 
     #[test]
+    fn close_fur_spacing_adds_roots_past_the_instance_limit() {
+        let plane = crate::primitives::plane(1, 1.0);
+        let mesh = plane.to_data();
+        let settings = Settings { spacing: 0.005, ..Settings::for_span(1.0) };
+        let close = Coat::generate(&mesh, settings);
+        let denser = Coat::generate(&mesh, Settings { spacing: 0.001, ..settings });
+        assert!(close.roots.len() > instances::MAX_SCATTER_ROOTS);
+        assert!(close.roots.len() < denser.roots.len());
+        assert_eq!(denser.roots.len(), MAX_ROOTS);
+        assert_eq!(
+            instances::scatter_anchors(
+                &mesh.positions,
+                &mesh.triangles,
+                &mesh.hidden,
+                ScatterOpts { spacing: denser.settings.spacing, ..Default::default() },
+            )
+            .len(),
+            instances::MAX_SCATTER_ROOTS,
+        );
+    }
+
+    #[test]
+    fn groom_brushes_keep_masked_guide_headings() {
+        let mut mesh = crate::primitives::plane(16, 2.0);
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
+        let start = coat.groom.as_ref().unwrap().clone();
+        let sweeps = [CombSegment { from: Vec3::ZERO, to: Vec3::X * 0.15, normal: Vec3::Y }];
+        assert!(coat.grab_guides(&mesh, &sweeps, &start, 0.65, 1.0));
+        let grabbed = coat.groom.as_ref().unwrap().clone();
+        mesh.mask.fill(1.0);
+        assert!(!coat.grab_guides(&mesh, &sweeps, &grabbed, 0.65, 1.0));
+        assert!(!coat.smooth_guides(&mesh, &sweeps, 0.65, 1.0));
+        assert!(!coat.pinch_guides(&mesh, &sweeps, 0.65, 1.0));
+        assert_eq!(coat.groom.as_ref(), Some(&grabbed));
+    }
+
+    #[test]
+    fn pinch_draws_guides_toward_the_sweep_on_both_sides() {
+        let mesh = crate::primitives::plane(16, 2.0);
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
+        let start = coat.groom.clone().unwrap();
+        let sweep = CombSegment { from: -Vec3::Z * 0.45, to: Vec3::Z * 0.45, normal: Vec3::Y };
+        let then = std::time::Instant::now();
+        assert!(coat.pinch_guides(&mesh, std::slice::from_ref(&sweep), 0.42, 1.0));
+        eprintln!("Fur Pinch on {} guides: {:?}", start.guide_roots.len(), then.elapsed());
+        let groom = coat.groom.as_ref().unwrap();
+        assert_eq!(groom.influences, start.influences);
+        assert_eq!(groom.guide_roots, start.guide_roots);
+        let mut sides = [false; 2];
+        for (&index, &heading) in groom.guide_roots.iter().zip(&groom.directions) {
+            let root = &coat.roots[index as usize];
+            let pose = frame(root, &mesh.positions, &mesh.normals, &mesh.triangles).unwrap();
+            let offset = guide_offset(pose.point, &sweep, true);
+            if offset.length() >= 0.42 {
+                assert_eq!(heading, Vec2::ZERO);
+            } else if heading != Vec2::ZERO {
+                assert!(pose.world(heading).dot(offset) > 0.0);
+                sides[usize::from(pose.point.x > 0.0)] = true;
+            }
+        }
+        assert_eq!(sides, [true; 2]);
+    }
+
+    #[test]
+    fn length_tools_trim_shave_and_regrow_the_same_root() {
+        let mut mesh = crate::primitives::plane(16, 2.0);
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        let roots = coat.roots.clone();
+        let root = &roots[0];
+        let point = interpolate(mesh.triangles[root.triangle as usize], root.weights, &mesh.positions);
+        let sweep = [CombSegment { from: point, to: point, normal: Vec3::Y }];
+        let original_length = coat.settings.strand_length(root);
+        let short = original_length * 0.5;
+        let time = std::time::Instant::now();
+        assert!(coat.edit_lengths(&mesh, &sweep, 0.15, 1.0, LengthTool::Scissors, short));
+        eprintln!("Fur Scissors on {} roots: {:?}", roots.len(), time.elapsed());
+        assert_eq!(coat.lengths.as_ref().unwrap()[0], short);
+        coat.edit_lengths(&mesh, &sweep, 0.15, 1.0, LengthTool::Scissors, original_length);
+        assert_eq!(coat.lengths.as_ref().unwrap()[0], short);
+        assert!(coat.edit_lengths(&mesh, &sweep, 0.15, 1.0, LengthTool::Razor, 0.0));
+        assert_eq!(coat.lengths.as_ref().unwrap()[0], 0.0);
+        assert!(coat.transforms(&mesh).iter().all(|strand| strand.w_axis.truncate() != point));
+        assert!(coat.edit_lengths(&mesh, &sweep, 0.15, 1.0, LengthTool::Extend, original_length * 2.0));
+        assert_eq!(coat.lengths.as_ref().unwrap()[0], original_length * 2.0);
+        assert_eq!(coat.roots, roots);
+
+        let edited = coat.lengths.clone();
+        mesh.mask.fill(1.0);
+        assert!(!coat.edit_lengths(&mesh, &sweep, 0.15, 1.0, LengthTool::Razor, 0.0));
+        mesh.mask.fill(0.0);
+        mesh.set_hidden(vec![true; mesh.triangle_count()]);
+        assert!(!coat.edit_lengths(&mesh, &sweep, 0.15, 1.0, LengthTool::Razor, 0.0));
+        assert_eq!(coat.lengths, edited);
+    }
+
+    #[test]
     fn rebind_projects_roots_and_preserves_the_groom_across_new_triangle_frames() {
         let original = crate::primitives::plane(8, 2.0);
         let mut coat = Coat::generate(&original.to_data(), Settings::for_span(2.0));
         coat.groom = coat.bind_groom(&original.positions, &original.normals, &original.triangles);
         assert!(coat.comb(&original, -Vec3::X * 0.35, Vec3::X * 0.35, Vec3::Y, 0.35, 1.0));
+        let sweep = [CombSegment { from: -Vec3::X * 0.35, to: Vec3::X * 0.35, normal: Vec3::Y }];
+        assert!(coat.edit_lengths(&original, &sweep, 0.35, 0.7, LengthTool::Scissors, 0.02));
         coat.remember_surface(&original);
         let before = coat.transforms(&original);
 
@@ -521,6 +879,7 @@ mod tests {
         assert!(rebound.fits(&target));
         assert!(rebound.rebind_source.is_none());
         assert_eq!(rebound.roots.len(), coat.roots.len());
+        assert_eq!(rebound.lengths, coat.lengths);
         assert!(rebound.roots.iter().zip(&*coat.roots).all(|(new, old)| new.key == old.key));
         for (old, new) in before.iter().zip(rebound.transforms(&target)) {
             assert!((old.w_axis.truncate() + shift).distance(new.w_axis.truncate()) < 1e-5);

@@ -27,9 +27,9 @@ use oxy_mesh::retopo::{Cage, corners};
 use std::collections::BTreeMap;
 
 mod contour;
-mod strip;
+mod slide;
+pub(crate) mod strip;
 mod strokes;
-pub use strip::StripRow;
 pub use strokes::StrokeSample;
 
 /// Screen distance (logical points) within which a press picks a point or edge.
@@ -39,14 +39,6 @@ pub const FACE_REACH_PT: f32 = 160.0;
 /// A press that moves less than this (logical points) is a click.
 const CLICK_PT: f32 = 4.0;
 const MAX_EDIT_FACES: usize = 100_000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RetopoMode {
-    Points,
-    Contour,
-    Strip,
-    Strokes,
-}
 
 /// The tool's state while its window is open.
 pub struct Retopo {
@@ -70,9 +62,12 @@ pub struct Retopo {
     pub mirror: bool,
     /// Subdivision levels for "Subdivide and project".
     pub project_levels: u32,
-    pub mode: RetopoMode,
-    pub strip_width_pt: f32,
+    pub mode: DrawMode,
+    pub strip_width: f32,
+    pub strip_segments: usize,
     pub stroke_segments: usize,
+    pub slide_loop: bool,
+    pub strip: Option<strip::Preview>,
     pub contour_points: usize,
     pub guide: Option<Guide>,
     /// Where each cage vertex is on screen (window px), None when hidden
@@ -99,19 +94,20 @@ struct DraftTransition {
 
 /// The last boundary in an ongoing contour or freehand patch.
 pub struct Guide {
-    pub mode: RetopoMode,
+    pub mode: DrawMode,
     pub points: Vec<Vec3>,
     pub attached: bool,
+    pub mirror: Option<Mirror>,
     generation: u64,
     revision: u64,
 }
 
 impl Guide {
     fn label(&self) -> &str {
-        if self.mode == RetopoMode::Contour { "first contour" } else { "first stroke" }
+        if self.mode == DrawMode::Contour { "first contour" } else { "first stroke" }
     }
 
-    fn matches(&self, mode: RetopoMode, count: usize, generation: u64, revision: u64) -> bool {
+    fn matches(&self, mode: DrawMode, count: usize, generation: u64, revision: u64) -> bool {
         self.mode == mode && self.points.len() == count && self.generation == generation && self.revision == revision
     }
 }
@@ -125,18 +121,44 @@ struct ViewKey {
     count: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DrawMode {
+    Points,
+    Contour,
+    Strip,
+    Strokes,
+    Slide,
+}
+
 /// A drag in the retopology tool.
 pub enum RetopoDrag {
     /// Moving points; `origin` are their positions at the press.
-    Move { verts: Vec<u32>, start: Vec2, origin: Vec<Vec3>, before: Snapshot, moved: bool, partners: Vec<Option<u32>> },
+    Move {
+        verts: Vec<u32>,
+        start: Vec2,
+        origin: Vec<Vec3>,
+        before: Snapshot,
+        moved: bool,
+        partners: Vec<Option<u32>>,
+    },
     /// Shift held at the press: a click makes the previewed face, a drag relaxes.
-    Shift { start: Vec2, before: Snapshot, relaxing: bool },
+    Shift {
+        start: Vec2,
+        before: Snapshot,
+        relaxing: bool,
+    },
     /// Tab+drag on a border edge: the new quad follows the pointer.
-    Extend { a: u32, b: u32, start: Vec2 },
+    Extend {
+        a: u32,
+        b: u32,
+        start: Vec2,
+    },
     /// Draw the section plane from a line in the viewport.
-    Contour { start: Vec2 },
-    /// Draw a projected path in Strip or Strokes mode.
-    Path { mode: RetopoMode, path: Vec<Vec2>, overflow: bool },
+    Contour {
+        start: Vec2,
+    },
+    Path(strip::Stroke),
+    Slide(slide::SlideDrag),
 }
 
 /// The cage (and the piece's mesh) before a drag, for its undo step.
@@ -156,7 +178,7 @@ pub enum Hit {
 
 /// The X mirror plane of the retopology tool: points at exactly mirrored
 /// positions are each other's partners; points on the plane are their own.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mirror {
     pub cx: f32,
     /// How close (world units) counts as the same position.
@@ -174,6 +196,16 @@ impl Mirror {
 
     pub fn on_plane(&self, p: Vec3) -> bool {
         (p.x - self.cx).abs() <= self.tol
+    }
+
+    fn path_crosses_plane(&self, points: impl IntoIterator<Item = Vec3>) -> bool {
+        let mut left = false;
+        let mut right = false;
+        for point in points {
+            left |= point.x < self.cx;
+            right |= point.x > self.cx;
+        }
+        left && right
     }
 
     /// The vertex at `p` mirrored, if any (`p` itself when on the plane).
@@ -209,6 +241,29 @@ impl Mirror {
             }
         }
     }
+}
+
+/// Each new path vertex gets a reflected partner, or shares its index on the seam.
+fn add_path_vertex(cage: &mut Cage, point: Vec3, mirror: Option<Mirror>) -> [u32; 2] {
+    let vertex = cage.add_vertex(point);
+    let partner = mirror.filter(|m| point.x != m.cx).map_or(vertex, |m| cage.add_vertex(m.reflect(point)));
+    [vertex, partner]
+}
+
+fn add_path_quad(cage: &mut Cage, vertices: [[u32; 2]; 4], outward: Vec3, mirror: Option<Mirror>) -> Option<usize> {
+    let primary = vertices.map(|[v, _]| v);
+    let face = cage.add_face(&primary, outward)?;
+    if let Some(mirror) = mirror {
+        let mut reflected = vertices.map(|[_, v]| v);
+        reflected.reverse();
+        let partner = cage.add_face(&reflected, mirror.reflect_dir(outward))?;
+        // Reflection reverses handedness. Adjoining faces must agree on
+        // whether both halves need to reverse the supplied winding.
+        if (corners(&cage.faces[face])[0] == primary[0]) != (corners(&cage.faces[partner])[0] == reflected[0]) {
+            return None;
+        }
+    }
+    Some(face)
 }
 
 /// A face's vertices as a sorted set.
@@ -332,9 +387,12 @@ impl Editor {
             relax_radius_pt: 40.0,
             mirror: self.symmetry.x,
             project_levels: 3,
-            mode: RetopoMode::Points,
-            strip_width_pt: 28.0,
+            mode: DrawMode::Points,
+            strip_width: 32.0,
+            strip_segments: 12,
             stroke_segments: 6,
+            slide_loop: true,
+            strip: None,
             contour_points: 12,
             guide: None,
             screen: Vec::new(),
@@ -443,6 +501,7 @@ impl Editor {
     fn bump_generation(&mut self) {
         if let Some(r) = self.retopo.as_mut() {
             r.generation += 1;
+            r.strip = None;
             r.guide_redo = None;
         }
     }
@@ -460,21 +519,25 @@ impl Editor {
 
     /// The nearest point of the live surface along `n` (either way) from `p`.
     fn snap_along(&self, p: Vec3, n: Vec3) -> Vec3 {
-        let Some(s) = self.snapping_surface() else { return p };
+        self.project_along(p, n).unwrap_or(p)
+    }
+
+    fn project_along(&self, p: Vec3, n: Vec3) -> Option<Vec3> {
+        let s = self.snapping_surface()?;
         let n = n.normalize_or(Vec3::Y);
         let a = s.raycast(p, n).map(|h| (h.t, h.point));
         let b = s.raycast(p, -n).map(|h| (h.t, h.point));
         match (a, b) {
             (Some(a), Some(b)) => {
                 if a.0 <= b.0 {
-                    a.1
+                    Some(a.1)
                 } else {
-                    b.1
+                    Some(b.1)
                 }
             }
-            (Some(a), None) => a.1,
-            (None, Some(b)) => b.1,
-            (None, None) => p,
+            (Some(a), None) => Some(a.1),
+            (None, Some(b)) => Some(b.1),
+            (None, None) => None,
         }
     }
 
@@ -589,6 +652,25 @@ impl Editor {
         if let Some((v, _)) = vertex {
             return Some(Hit::Vertex(v));
         }
+        if let Some(edge) = self.retopo_edge_at(p) {
+            return Some(edge);
+        }
+        cage.faces
+            .iter()
+            .enumerate()
+            .find(|(_, f)| {
+                let pts: Option<Vec<Vec2>> = corners(f).iter().map(|&v| at(v)).collect();
+                pts.is_some_and(|pts| inside(&pts, p))
+            })
+            .map(|(i, _)| Hit::Face(i))
+    }
+
+    /// Pick an edge directly, even when its endpoints are in pick range.
+    pub(crate) fn retopo_edge_at(&self, p: Vec2) -> Option<Hit> {
+        let r = self.retopo.as_ref()?;
+        let cage = self.retopo_cage()?;
+        let reach = PICK_PT * self.pixels_per_point.max(0.5);
+        let at = |v: u32| r.screen.get(v as usize).copied().flatten();
         let mut best: Option<(f32, Hit)> = None;
         for [a, b] in cage.edges() {
             let (Some(sa), Some(sb)) = (at(a), at(b)) else { continue };
@@ -599,17 +681,7 @@ impl Editor {
                 best = Some((d, Hit::Edge(a, b, t)));
             }
         }
-        if let Some((_, h)) = best {
-            return Some(h);
-        }
-        cage.faces
-            .iter()
-            .enumerate()
-            .find(|(_, f)| {
-                let pts: Option<Vec<Vec2>> = corners(f).iter().map(|&v| at(v)).collect();
-                pts.is_some_and(|pts| inside(&pts, p))
-            })
-            .map(|(i, _)| Hit::Face(i))
+        best.map(|(_, hit)| hit)
     }
 
     /// The face Shift would make at `p`: the nearest open points around
@@ -950,17 +1022,31 @@ impl Editor {
             }
             return true;
         }
-        let mode = self.retopo.as_ref().map_or(RetopoMode::Points, |r| r.mode);
-        if mode != RetopoMode::Points && !m.shift && !m.alt && !self.tab_held {
-            if self.job.is_none() {
-                let stroke = if mode == RetopoMode::Contour {
-                    RetopoDrag::Contour { start: p }
-                } else {
-                    RetopoDrag::Path { mode, path: vec![p], overflow: false }
-                };
-                self.drag = Drag::Retopo(Box::new(stroke));
-            } else {
+        let mode = self.retopo.as_ref().unwrap().mode;
+        if mode != DrawMode::Points && !m.shift && !m.alt && !self.tab_held {
+            if self.job.is_some() {
                 self.status = "Wait for the running operation to finish".into();
+            } else if mode == DrawMode::Contour {
+                self.drag = Drag::Retopo(Box::new(RetopoDrag::Contour { start: p }));
+            } else if mode == DrawMode::Slide {
+                if let Some(Hit::Edge(a, b, _)) = self.retopo_edge_at(p) {
+                    self.retopo_start_slide(p, a, b);
+                } else if self.retopo_surface_at(p).is_none() {
+                    self.drag = Drag::Orbit;
+                } else {
+                    self.status = "Drag across a visible cage edge to slide it.".into();
+                }
+            } else if let Some(mut stroke) = strip::Stroke::start(self, p) {
+                if mode == DrawMode::Strip
+                    && let Err(message) = stroke.snap_start(self, p)
+                {
+                    self.retopo_cancel_strip();
+                    self.status = message.into();
+                    return true;
+                }
+                self.drag = Drag::Retopo(Box::new(RetopoDrag::Path(stroke)));
+            } else {
+                self.drag = Drag::Orbit;
             }
             return true;
         }
@@ -1094,16 +1180,11 @@ impl Editor {
                 self.retopo_relax_at(pos);
                 true
             }
-            RetopoDrag::Path { path, overflow, .. } => {
-                if path.last().is_some_and(|last| last.distance(pos) >= click * 0.5) {
-                    if path.len() < strip::MAX_PATH_POINTS {
-                        path.push(pos);
-                    } else {
-                        *overflow = true;
-                    }
-                }
+            RetopoDrag::Path(stroke) => {
+                stroke.push(pos);
                 true
             }
+            RetopoDrag::Slide(_) => self.retopo_update_slide(pos),
             RetopoDrag::Extend { .. } | RetopoDrag::Contour { .. } => true,
         }
     }
@@ -1220,7 +1301,7 @@ impl Editor {
         self.status = format!("Projecting the sculpt onto the retopology mesh ({levels} levels, {tris} triangles)…");
     }
 
-    fn retopo_set_guide(&mut self, mode: RetopoMode, points: Vec<Vec3>, attached: bool) {
+    fn retopo_set_guide(&mut self, mode: DrawMode, points: Vec<Vec3>, attached: bool, mirror: Option<Mirror>) {
         if !attached {
             self.history.discard_redo();
         }
@@ -1231,7 +1312,7 @@ impl Editor {
                 r.guide_history.insert(id, r.guide.take());
             }
             r.guide_redo = None;
-            r.guide = Some(Guide { mode, points, attached, generation: r.generation, revision });
+            r.guide = Some(Guide { mode, points, attached, mirror, generation: r.generation, revision });
         }
     }
 
@@ -1312,7 +1393,8 @@ impl Editor {
         let Drag::Retopo(d) = std::mem::replace(&mut self.drag, Drag::None) else { return };
         let before = match *d {
             RetopoDrag::Move { before, .. } | RetopoDrag::Shift { before, .. } => before,
-            RetopoDrag::Extend { .. } | RetopoDrag::Contour { .. } | RetopoDrag::Path { .. } => {
+            RetopoDrag::Slide(slide) => slide.before,
+            RetopoDrag::Extend { .. } | RetopoDrag::Contour { .. } | RetopoDrag::Path(_) => {
                 self.status = "Cancelled".into();
                 return;
             }
@@ -1389,17 +1471,21 @@ impl Editor {
                     self.retopo_make_face(p);
                 }
             }
-            RetopoDrag::Path { mode, mut path, overflow } => {
-                if overflow {
-                    self.status = "Retopology: shorten the stroke".into();
-                } else {
-                    if let Some(end) = pos.filter(|p| path.last() != Some(p)) {
-                        path.push(end);
-                    }
-                    if mode == RetopoMode::Strokes {
-                        self.retopo_draw_stroke(path, background);
+            RetopoDrag::Slide(slide) => {
+                if let Some(cage) = self.retopo_cage()
+                    && cage.positions != slide.before.cage.positions
+                    && self.commit_cage("Retopo: edge slide", slide.before, cage.clone())
+                {
+                    self.status = "Applied retopology edge slide".into();
+                }
+            }
+            RetopoDrag::Path(mut stroke) => {
+                if let Some(end) = pos {
+                    stroke.push(end);
+                    if stroke.mode == DrawMode::Strokes {
+                        self.retopo_draw_stroke(stroke, background);
                     } else {
-                        self.retopo_draw_strip(path, background);
+                        self.retopo_finish_strip_stroke(stroke);
                     }
                 }
                 return true;
@@ -1560,7 +1646,7 @@ mod tests {
     #[test]
     fn contour_drags_form_a_quad_strip_and_undo_one_cut() {
         let mut e = editor();
-        e.retopo.as_mut().unwrap().mode = RetopoMode::Contour;
+        e.retopo.as_mut().unwrap().mode = DrawMode::Contour;
         let cut = |e: &mut Editor, y| drag(e, Vec2::new(320.0, y), Vec2::new(480.0, y));
         cut(&mut e, 270.0);
         assert_eq!(e.scene.pieces.len(), 1);
@@ -1590,33 +1676,9 @@ mod tests {
     }
 
     #[test]
-    fn strip_stroke_adds_connected_quads_and_undoes_as_one_edit() {
-        let mut e = editor();
-        e.retopo.as_mut().unwrap().mode = RetopoMode::Strip;
-        e.pointer = Some(Vec2::new(355.0, 290.0));
-        e.pointer_down(PointerButton::Primary);
-        e.pointer_moved(Vec2::new(395.0, 285.0));
-        e.pointer_moved(Vec2::new(435.0, 305.0));
-        e.pointer_up();
-
-        let cage = e.retopo_cage().unwrap();
-        let quads = cage.quad_count();
-        assert!(quads >= 2, "{}", e.status);
-        assert_eq!(cage.positions.len(), 2 * (quads + 1));
-        assert_eq!(cage.border_edges().len(), 2 * quads + 2);
-
-        drag(&mut e, Vec2::new(400.0, 300.0), Vec2::new(28.0, 28.0));
-        assert_eq!(e.retopo_cage().unwrap().quad_count(), quads);
-        e.undo();
-        assert_eq!(e.scene.pieces.len(), 1);
-        e.redo();
-        assert_eq!(e.retopo_cage().unwrap().quad_count(), quads);
-    }
-
-    #[test]
     fn freehand_boundaries_bridge_and_extend_the_same_cage() {
         let mut e = editor();
-        e.retopo.as_mut().unwrap().mode = RetopoMode::Strokes;
+        e.retopo.as_mut().unwrap().mode = DrawMode::Strokes;
         let stroke = |e: &mut Editor, y, reverse| {
             let points = [Vec2::new(355.0, y), Vec2::new(445.0, y)];
             let [a, b] = if reverse { [points[1], points[0]] } else { points };
@@ -1640,7 +1702,7 @@ mod tests {
         e.redo();
         stroke(&mut e, 270.0, false);
         assert_eq!(e.retopo_cage().unwrap().quad_count(), 6, "backtracking must not overlap the existing faces");
-        drag(&mut e, Vec2::new(355.0, 330.0), Vec2::new(25.0, 25.0));
+        drag(&mut e, Vec2::new(370.0, 330.0), Vec2::new(25.0, 25.0));
         assert_eq!(e.retopo_cage().unwrap().quad_count(), 6, "off-surface stroke must leave the cage intact");
         stroke(&mut e, 330.0, false);
         let cage = e.retopo_cage().unwrap();

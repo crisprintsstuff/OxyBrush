@@ -44,11 +44,14 @@
 //!   or the frost seed plus one.
 //!   Readers fall back to the scene's matcap for unfamiliar keys.
 //! - `FUR1` (optional): a piece's viewport fur settings and roots in saved
-//!   triangle order. Older readers open the piece without the coat.
-//! - `FGR1` (optional, follows `FUR1`): guide roots and tangent headings,
-//!   followed by three weighted guide indices for each `FUR1` root.
+//!   triangle order, up to 20,000 roots.
+//! - `FUR2` (optional): the same layout as `FUR1`, for coats with up to 60,000 roots.
+//!   Readers that do not know the tag can still open the sculpt.
+//! - `FGR1` (optional, follows `FUR1` or `FUR2`): guide roots and tangent headings,
+//!   followed by three weighted guide indices for each coat root.
 //! - `FCL1` (optional): sRGB root color and optional tip color for the latest piece.
-//! - `FRB1` (optional, follows `FUR1`): the prior surface point, normal,
+//! - `FTR1` (optional, follows the coat): the topology signature and an edited length per root.
+//! - `FRB1` (optional, follows the coat): the prior surface point, normal,
 //!   and world guide heading of each paused coat root.
 //! - `INST` (optional, since 4.0.0-beta.12): surface instances on the
 //!   **preceding** `PIEC` (RFC 0022): `count:u32` then per instancer
@@ -410,9 +413,18 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
             sections.push((*b"MATL", m.as_bytes().to_vec()));
         }
         if let Some(coat) = &p.fur {
-            sections.push((*b"FUR1", encode_fur(coat)));
+            let tag = if coat.roots.len() > FUR1_MAX_ROOTS { *b"FUR2" } else { *b"FUR1" };
+            sections.push((tag, encode_fur(coat)));
             if let Some(groom) = coat.groom.as_ref().filter(|groom| groom.is_combed()) {
                 sections.push((*b"FGR1", encode_groom(groom)));
+            }
+            if let Some(lengths) = &coat.lengths {
+                let mut edited = Vec::with_capacity(8 + lengths.len() * 4);
+                edited.extend_from_slice(&coat.topology.to_le_bytes());
+                for &length in lengths.iter() {
+                    edited.extend_from_slice(&length.to_le_bytes());
+                }
+                sections.push((*b"FTR1", edited));
             }
             if let Some(source) = &coat.rebind_source {
                 sections.push((*b"FRB1", encode_fur_rebind(coat.topology, source)));
@@ -1314,9 +1326,11 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
                     _ => log::warn!("ignoring a damaged material on piece {:?}", piece.name),
                 }
             }
-            b"FUR1" => {
-                let piece = scene.pieces.last_mut().ok_or_else(|| Error::Corrupt("FUR1 before any piece".into()))?;
-                match decode_fur(&raw) {
+            b"FUR1" | b"FUR2" => {
+                let piece =
+                    scene.pieces.last_mut().ok_or_else(|| Error::Corrupt("fur coat before any piece".into()))?;
+                let limit = if &tag == b"FUR1" { FUR1_MAX_ROOTS } else { oxy_mesh::fur::MAX_ROOTS };
+                match decode_fur(&raw, limit) {
                     Ok(coat) => piece.fur = Some(coat.into()),
                     Err(e) => log::warn!("ignoring a damaged fur coat on piece {:?}: {e}", piece.name),
                 }
@@ -1340,6 +1354,14 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
                 };
                 if let (Some(piece), Some(colors)) = (scene.pieces.last_mut(), colors) {
                     piece.fur_colors = Some(colors);
+                }
+            }
+            b"FTR1" => {
+                if let Some(coat) = scene.pieces.last_mut().and_then(|piece| piece.fur.as_mut()) {
+                    match decode_fur_lengths(&raw, coat) {
+                        Ok(lengths) => std::sync::Arc::make_mut(coat).lengths = Some(lengths.into()),
+                        Err(e) => log::warn!("ignoring damaged fur lengths: {e}"),
+                    }
                 }
             }
             b"FRB1" => {
@@ -2141,7 +2163,9 @@ fn decode_tube_shapes(raw: &[u8]) -> Result<Vec<(oxy_mesh::primitives::TubeShape
         .collect()
 }
 
-/// A FUR1 coat is the topology signature, region and settings, then a
+const FUR1_MAX_ROOTS: usize = 20_000;
+
+/// A saved coat is the topology signature, region and settings, then a
 /// counted array of (face, three barycentric weights, random key).
 fn encode_fur(coat: &oxy_mesh::fur::Coat) -> Vec<u8> {
     use oxy_mesh::fur::Region;
@@ -2170,8 +2194,8 @@ fn encode_fur(coat: &oxy_mesh::fur::Coat) -> Vec<u8> {
     bytes
 }
 
-fn decode_fur(raw: &[u8]) -> Result<oxy_mesh::fur::Coat> {
-    use oxy_mesh::fur::{Coat, MAX_ROOTS, Region, Root, Settings};
+fn decode_fur(raw: &[u8], max_roots: usize) -> Result<oxy_mesh::fur::Coat> {
+    use oxy_mesh::fur::{Coat, Region, Root, Settings};
     let mut r = Reader { data: raw, pos: 0 };
     let topology = r.u64()?;
     let region = match (r.u8()?, r.u32()?) {
@@ -2182,7 +2206,7 @@ fn decode_fur(raw: &[u8]) -> Result<oxy_mesh::fur::Coat> {
     };
     let settings = Settings { region, spacing: r.f32()?, length: r.f32()?, width: r.f32()?, seed: r.u32()? };
     let count = r.u32()? as usize;
-    if !settings.valid() || count == 0 || count > MAX_ROOTS || r.remaining() != count * 20 {
+    if !settings.valid() || count == 0 || count > max_roots || r.remaining() != count * 20 {
         return Err(Error::Corrupt("invalid fur settings or root count".into()));
     }
     let mut roots = Vec::with_capacity(count);
@@ -2194,7 +2218,23 @@ fn decode_fur(raw: &[u8]) -> Result<oxy_mesh::fur::Coat> {
         }
         roots.push(Root { triangle, weights, key: r.u32()? });
     }
-    Ok(Coat { settings, topology, roots: roots.into(), groom: None, rebind_source: None })
+    Ok(Coat { settings, topology, roots: roots.into(), groom: None, lengths: None, rebind_source: None })
+}
+
+fn decode_fur_lengths(raw: &[u8], coat: &oxy_mesh::fur::Coat) -> Result<Vec<f32>> {
+    let mut r = Reader { data: raw, pos: 0 };
+    if r.u64()? != coat.topology || r.remaining() != coat.roots.len() * 4 {
+        return Err(Error::Corrupt("fur lengths do not match the saved roots".into()));
+    }
+    (0..coat.roots.len())
+        .map(|_| {
+            let length = r.f32()?;
+            if !length.is_finite() || length < 0.0 {
+                return Err(Error::Corrupt("invalid fur length".into()));
+            }
+            Ok(length)
+        })
+        .collect()
 }
 
 /// The coat's topology signature followed by three f32 vectors per root.
@@ -3142,6 +3182,32 @@ mod tests {
     }
 
     #[test]
+    fn edited_fur_lengths_round_trip_and_missing_lengths_keep_the_coat() {
+        use oxy_mesh::fur::{Coat, Settings};
+        let mut scene = sample();
+        let mut coat = Coat::generate(&scene.pieces[0].mesh, Settings::for_span(2.0));
+        let mut edited = vec![coat.settings.length * 1.25; coat.roots.len()];
+        edited[0] = 0.0;
+        coat.lengths = Some(edited.into());
+        scene.pieces[0].fur = Some(coat.clone().into());
+        let mut bytes = encode(&scene);
+        assert_eq!(decode(&bytes).unwrap().pieces[0].fur.as_deref(), Some(&coat));
+        let i = bytes.windows(4).position(|w| w == b"FTR1").unwrap();
+        bytes[i..i + 4].copy_from_slice(b"OLD!");
+        let old = decode(&bytes).unwrap();
+        let old_coat = old.pieces[0].fur.as_ref().unwrap();
+        assert_eq!(old_coat.roots, coat.roots);
+        assert!(old_coat.lengths.is_none());
+
+        let mut damaged = coat.topology.to_le_bytes().to_vec();
+        damaged.extend(std::iter::repeat_n(0, coat.roots.len() * 4));
+        damaged[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(decode_fur_lengths(&damaged, &coat).is_err());
+        damaged.truncate(8);
+        assert!(decode_fur_lengths(&damaged, &coat).is_err());
+    }
+
+    #[test]
     fn fur_section_round_trips_and_rejects_damaged_roots() {
         use oxy_mesh::fur::{Coat, Settings};
         let mut scene = sample();
@@ -3149,13 +3215,38 @@ mod tests {
         assert!(!coat.roots.is_empty());
         scene.pieces[0].fur = Some(coat.clone().into());
         let bytes = encode(&scene);
+        assert!(bytes.windows(4).any(|w| w == b"FUR1"));
         assert_eq!(decode(&bytes).unwrap().pieces[0].fur.as_deref(), Some(&coat));
 
         let mut section = encode_fur(&coat);
         section[37..41].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(decode_fur(&section).is_err());
+        assert!(decode_fur(&section, FUR1_MAX_ROOTS).is_err());
         section.truncate(33);
-        assert!(decode_fur(&section).is_err());
+        assert!(decode_fur(&section, FUR1_MAX_ROOTS).is_err());
+    }
+
+    #[test]
+    fn denser_fur_round_trips_with_the_new_section() {
+        use oxy_mesh::fur::{Coat, MAX_ROOTS, Settings};
+        let mut scene = sample();
+        let mesh = oxy_mesh::primitives::plane(1, 1.0);
+        scene.pieces[0].mesh = mesh.to_data();
+        let mut coat = Coat::generate(&scene.pieces[0].mesh, Settings { spacing: 0.001, ..Settings::for_span(1.0) });
+        assert_eq!(coat.roots.len(), MAX_ROOTS);
+        coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
+        coat.groom.as_mut().unwrap().directions[0] = glam::Vec2::X;
+        coat.lengths = Some(vec![0.03; MAX_ROOTS].into());
+        scene.pieces[0].fur = Some(coat.clone().into());
+        let mut bytes = encode(&scene);
+        assert_eq!(decode(&bytes).unwrap().pieces[0].fur.as_deref(), Some(&coat));
+
+        // Readers without the dense-coat tag can skip it and keep the sculpt.
+        let tag = bytes.windows(4).position(|w| w == b"FUR2").unwrap();
+        bytes[tag..tag + 4].copy_from_slice(b"FUR?");
+        let back = decode(&bytes).unwrap();
+        assert_eq!(back.pieces[0].mesh, scene.pieces[0].mesh);
+        assert!(back.pieces[0].fur.is_none());
+        assert!(decode_fur(&encode_fur(&coat), FUR1_MAX_ROOTS).is_err());
     }
 
     #[test]

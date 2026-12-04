@@ -1238,20 +1238,17 @@ pub enum JobResult {
         surface: u64,
         generation: u64,
         revision: u64,
-        ring: Option<Vec<Vec3>>,
+        mirror: Option<crate::retopo::Mirror>,
+        section: Option<oxy_mesh::contour::Section>,
     },
-    /// Rows projected from a retopology strip gesture.
-    RetopoStrip {
-        surface: u64,
-        generation: u64,
-        revision: u64,
-        rows: Option<Vec<crate::retopo::StripRow>>,
-    },
+    /// A projected strip draft, ready for review.
+    RetopoStrip(crate::retopo::strip::Built),
     /// The projected boundary of a freehand retopology stroke.
     RetopoStroke {
         surface: u64,
         generation: u64,
         revision: u64,
+        mirror: Option<crate::retopo::Mirror>,
         samples: Option<Vec<crate::retopo::StrokeSample>>,
     },
     /// A Scene Project stamp evaluated on a copy of the original mesh.
@@ -3101,7 +3098,7 @@ impl Editor {
         if !comparison && self.tube_pointer_down(p) {
             return;
         }
-        if self.fur_comb_active() {
+        if self.fur_comb_active() && !(self.fur_brushes_active() && self.brush_roles().ctrl) {
             let action = self.keymap.nav_action(NavButton::Left, self.active_modifiers());
             self.drag = if action.is_none()
                 && let Some(stroke) = self.start_fur_comb(p)
@@ -3110,6 +3107,7 @@ impl Editor {
             } else {
                 self.drag_for_nav(Some(action.unwrap_or(NavAction::Orbit)), button)
             };
+            self.dab_fur_on_press(p);
             return;
         }
         // Nothing to sculpt: a press orbits (or pans, if the keymap says so).
@@ -3789,11 +3787,13 @@ impl Editor {
             front_faces_only: self.front_faces_only,
             accumulate: self.brush_accumulates(kind),
             kelvin_grab_mode: self.kelvin_grab_mode(kind),
+            smooth_mode: self.smooth_mode(kind),
             smooth_paint: kind == BrushKind::Paint && self.brush_roles().shift,
             also_paint: self.brush_also_paints(kind),
             rgb_strength: self.brush_rgb_override(kind).filter(|_| self.brush_also_paints(kind)),
             auto_smooth: self.auto_smooth,
             legacy_triangle_smooth: false,
+            legacy_smooth_strength: false,
             gravity: self.gravity(kind),
             spray: self.spray,
             noise_scale: self.noise_scale,
@@ -3904,6 +3904,7 @@ impl Editor {
             front_faces_only: self.front_faces_only,
             accumulate: self.brush_accumulates(k),
             kelvin_grab_mode: self.kelvin_grab_mode(k),
+            smooth_mode: self.smooth_mode(k),
             also_paint: self.brush_also_paints(k),
             rgb_strength: self.brush_rgb_override(k),
             paint_jitter: self.paint_jitter(k),
@@ -4975,7 +4976,7 @@ impl Editor {
         }
         if self.fur_comb_active() && matches!(self.drag, Drag::None) {
             self.fur_comb = None;
-            self.status = "Done combing".into();
+            self.status = "Done grooming fur".into();
             return;
         }
         if matches!(self.drag, Drag::OxyMorphPaint) {
@@ -9813,21 +9814,21 @@ impl Editor {
                     "Viewport image failed because the view changed while the file loaded".into()
                 }
             }
-            Ok(JobResult::RetopoContour { surface, generation, revision, ring }) => {
+            Ok(JobResult::RetopoContour { surface, generation, revision, mirror, section }) => {
                 let previous = std::mem::replace(&mut self.active_document, doc_idx);
-                let status = self.retopo_finish_contour(surface, generation, revision, ring);
+                let status = self.retopo_finish_contour(surface, generation, revision, mirror, section);
                 self.active_document = previous;
                 status
             }
-            Ok(JobResult::RetopoStrip { surface, generation, revision, rows }) => {
+            Ok(JobResult::RetopoStrip(built)) => {
                 let previous = std::mem::replace(&mut self.active_document, doc_idx);
-                let status = self.retopo_finish_strip(surface, generation, revision, rows);
+                let status = self.retopo_install_strip(built);
                 self.active_document = previous;
                 status
             }
-            Ok(JobResult::RetopoStroke { surface, generation, revision, samples }) => {
+            Ok(JobResult::RetopoStroke { surface, generation, revision, mirror, samples }) => {
                 let previous = std::mem::replace(&mut self.active_document, doc_idx);
-                let status = self.retopo_finish_stroke(surface, generation, revision, samples);
+                let status = self.retopo_finish_stroke(surface, generation, revision, mirror, samples);
                 self.active_document = previous;
                 status
             }
@@ -9931,7 +9932,7 @@ impl Editor {
                 let mut updated = (*coat).clone();
                 updated.groom = Some(groom);
                 piece.fur = Some(Arc::new(updated));
-                "Drag on the surface to comb the coat".into()
+                "Fur guides ready. Drag on the surface to groom the coat.".into()
             }
             Ok(JobResult::Fur { coat, source, rebind }) => {
                 let doc = &mut self.documents[doc_idx];
@@ -10909,7 +10910,7 @@ impl Editor {
     pub fn adjust_strength(&mut self, delta: f32) {
         let k = self.brush_kind;
         let s = self.strength_mut(k);
-        *s = (*s + delta).clamp(0.01, 1.0);
+        *s = (*s + delta).clamp(0.01, k.max_strength());
     }
 
     /// Run a keymap command. File commands are returned for the platform layer
@@ -11688,6 +11689,436 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn retopo_strip_preview_resizes_and_commits_as_one_edit() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Strip;
+        r.mirror = false;
+
+        let start = Vec2::new(325.0, 300.0);
+        e.pointer = Some(start);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(Vec2::new(395.0, 285.0));
+        e.pointer_moved(Vec2::new(475.0, 300.0));
+        e.pointer_released();
+
+        let r = e.retopo.as_ref().unwrap();
+        let preview = r.strip.as_ref().and_then(|p| p.rows.as_ref()).unwrap_or_else(|| panic!("{}", e.status));
+        assert_eq!(preview.len(), 13);
+        let width = preview[0].sides[0].distance(preview[0].sides[1]);
+        assert_eq!(e.scene.pieces.len(), 1);
+        assert!(!e.can_undo());
+
+        let r = e.retopo.as_mut().unwrap();
+        r.strip_segments = 6;
+        r.strip_width = 16.0;
+        e.retopo_refresh_strip();
+        let r = e.retopo.as_ref().unwrap();
+        let preview = r.strip.as_ref().and_then(|p| p.rows.as_ref()).unwrap_or_else(|| panic!("{}", e.status));
+        assert_eq!(preview.len(), 7);
+        assert!(preview[0].sides[0].distance(preview[0].sides[1]) < width);
+
+        e.retopo_apply_strip();
+        assert_eq!(e.retopo_cage().unwrap().quad_count(), 6, "{}", e.status);
+        assert!(e.retopo.as_ref().unwrap().strip.is_none());
+        assert_eq!(e.scene.pieces.len(), 2);
+        e.undo();
+        assert_eq!(e.scene.pieces.len(), 1);
+        assert!(!e.can_undo());
+        e.redo();
+        assert_eq!(e.retopo_cage().unwrap().quad_count(), 6);
+    }
+
+    #[test]
+    fn retopo_strip_snaps_to_a_border_and_reuses_vertices_after_resizing() {
+        use crate::retopo::DrawMode;
+        use oxy_mesh::retopo::edge_key;
+        let mut e = editor();
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Strip;
+        r.mirror = false;
+        r.strip_segments = 4;
+        let draw = |ed: &mut Editor, start, end| {
+            ed.pointer = Some(start);
+            ed.pointer_down(PointerButton::Primary);
+            ed.pointer_moved(end);
+            ed.pointer_released();
+        };
+        let rows = |ed: &Editor| ed.retopo.as_ref().unwrap().strip.as_ref().unwrap().rows.clone().expect(&ed.status);
+
+        draw(&mut e, Vec2::new(320.0, 300.0), Vec2::new(400.0, 300.0));
+        let border = rows(&e).last().unwrap().sides;
+        let [a, b] = border.map(|p| e.retopo_project(p).unwrap());
+        let start = (a + b) / 2.0;
+        e.retopo_apply_strip();
+        let original = e.retopo_cage().unwrap().positions.clone();
+        // Building the cage mesh can reorder vertices for spatial chunks.
+        let shared_faces = |ed: &Editor| {
+            let cage = ed.retopo_cage().unwrap();
+            let [a, b] = border.map(|p| cage.positions.iter().position(|&q| p == q).unwrap() as u32);
+            cage.edge_faces()[&edge_key(a, b)].len()
+        };
+        assert_eq!(shared_faces(&e), 1);
+
+        draw(&mut e, start, start - Vec2::X * 60.0);
+        assert!(e.status.contains("away from the border"), "{}", e.status);
+        e.retopo_apply_strip();
+        assert_eq!(e.retopo_cage().unwrap().quad_count(), 4);
+
+        e.retopo.as_mut().unwrap().mirror = true;
+        draw(&mut e, start, start + Vec2::X * 80.0);
+        assert!(e.status.contains("matching mirrored border edges"), "{}", e.status);
+        assert!(e.retopo.as_ref().unwrap().strip.is_none());
+        e.retopo.as_mut().unwrap().mirror = false;
+        draw(&mut e, start + Vec2::Y * 5.0, start + Vec2::new(80.0, 5.0));
+        let initial = rows(&e);
+        assert!(border.iter().all(|p| initial[0].sides.contains(p)));
+        let r = e.retopo.as_mut().unwrap();
+        r.strip_segments = 6;
+        r.strip_width = 16.0;
+        e.retopo_refresh_strip();
+        let resized = rows(&e);
+        assert_eq!(resized.len(), 7);
+        assert_eq!(initial[0].sides, resized[0].sides);
+        assert!(resized[1].sides[0].distance(resized[1].sides[1]) < initial[1].sides[0].distance(initial[1].sides[1]));
+        assert_eq!(e.retopo_cage().unwrap().positions, original);
+
+        e.retopo_apply_strip();
+        let cage = e.retopo_cage().unwrap();
+        assert_eq!(cage.quad_count(), 10, "{}", e.status);
+        assert_eq!(cage.positions.len(), original.len() + 12);
+        assert!(original.iter().all(|p| cage.positions.contains(p)));
+        assert_eq!(shared_faces(&e), 2);
+        e.undo();
+        assert_eq!(e.retopo_cage().unwrap().positions, original);
+        assert_eq!(shared_faces(&e), 1);
+        e.redo();
+        assert_eq!(e.retopo_cage().unwrap().quad_count(), 10);
+        assert_eq!(shared_faces(&e), 2);
+    }
+
+    #[test]
+    fn retopo_strip_can_cancel_and_rejects_a_stale_surface() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Strip;
+        r.mirror = false;
+        let draw = |ed: &mut Editor| {
+            ed.pointer = Some(Vec2::new(325.0, 300.0));
+            ed.pointer_down(PointerButton::Primary);
+            ed.pointer_moved(Vec2::new(475.0, 300.0));
+            ed.pointer_released();
+        };
+        draw(&mut e);
+        assert!(e.retopo_cancel_strip());
+        e.retopo_apply_strip();
+        assert_eq!(e.scene.pieces.len(), 1);
+        assert!(!e.can_undo());
+
+        draw(&mut e);
+        assert!(e.retopo.as_ref().unwrap().strip.as_ref().unwrap().rows.is_some());
+        let mesh = &mut e.scene.active_mut().mesh;
+        mesh.set_hidden(vec![true; mesh.triangle_count()]);
+        e.retopo_apply_strip();
+        assert!(e.retopo.as_ref().unwrap().strip.is_none());
+        assert_eq!(e.scene.pieces.len(), 1);
+        assert!(!e.can_undo());
+    }
+
+    #[test]
+    fn retopo_mirrored_strip_previews_both_sides_and_welds_the_seam() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Strip;
+        r.mirror = true;
+        r.strip_segments = 4;
+        let draw = |ed: &mut Editor, start, end| {
+            ed.pointer = Some(start);
+            ed.pointer_down(PointerButton::Primary);
+            ed.pointer_moved(end);
+            ed.pointer_released();
+        };
+        draw(&mut e, Vec2::new(416.0, 250.0), Vec2::new(416.0, 350.0));
+        let preview = e.retopo.as_ref().unwrap().strip.as_ref().unwrap();
+        let quads: Vec<_> = preview.quads().collect();
+        assert_eq!(quads.len(), 8, "{}", e.status);
+        let mirror = e.retopo_mirror().unwrap();
+        let mut expected = quads[0].map(|p| mirror.reflect(p));
+        expected.reverse();
+        assert_eq!(quads[1], expected);
+        assert_eq!(e.scene.pieces.len(), 1);
+        e.retopo_apply_strip();
+        assert_retopo_mirror_seam(&e, 8, 15, 4);
+
+        draw(&mut e, Vec2::new(345.0, 250.0), Vec2::new(345.0, 350.0));
+        assert_eq!(e.retopo.as_ref().unwrap().strip.as_ref().unwrap().quads().count(), 8);
+        e.retopo.as_mut().unwrap().mirror = false;
+        e.retopo_apply_strip();
+        assert!(e.retopo.as_ref().unwrap().strip.is_none());
+        assert_eq!(e.retopo_cage().unwrap().quad_count(), 8);
+        e.retopo.as_mut().unwrap().mirror = true;
+        e.undo();
+        assert_eq!(e.scene.pieces.len(), 1);
+        e.redo();
+        assert_retopo_mirror_seam(&e, 8, 15, 4);
+
+        draw(&mut e, Vec2::new(325.0, 300.0), Vec2::new(475.0, 300.0));
+        assert!(e.status.contains("one side"), "{}", e.status);
+        e.retopo_apply_strip();
+        assert_retopo_mirror_seam(&e, 8, 15, 4);
+    }
+
+    #[test]
+    fn retopo_strip_snaps_to_matching_mirrored_borders() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Strip;
+        r.mirror = true;
+        r.strip_segments = 4;
+        let draw = |ed: &mut Editor, start, end| {
+            ed.pointer = Some(start);
+            ed.pointer_down(PointerButton::Primary);
+            ed.pointer_moved(end);
+            ed.pointer_released();
+        };
+
+        draw(&mut e, Vec2::new(416.0, 250.0), Vec2::new(416.0, 350.0));
+        let end = e.retopo.as_ref().unwrap().strip.as_ref().unwrap().rows.as_ref().unwrap().last().unwrap().sides;
+        let [a, b] = end.map(|p| e.retopo_project(p).unwrap());
+        let start = (a + b) / 2.0;
+        e.retopo_apply_strip();
+        assert_retopo_mirror_seam(&e, 8, 15, 4);
+
+        draw(&mut e, start, start + Vec2::Y * 70.0);
+        assert!(e.status.contains("snapped to the border"), "{}", e.status);
+        e.retopo_apply_strip();
+        assert_retopo_mirror_seam(&e, 16, 27, 8);
+        assert_eq!(e.retopo_cage().unwrap().border_edges().len(), 20);
+        e.undo();
+        assert_retopo_mirror_seam(&e, 8, 15, 4);
+        e.redo();
+        assert_retopo_mirror_seam(&e, 16, 27, 8);
+    }
+
+    #[test]
+    fn retopo_mirrored_strokes_reuse_both_boundaries_when_extending() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Strokes;
+        r.mirror = true;
+        r.stroke_segments = 4;
+        let stroke = |ed: &mut Editor, y, reverse| {
+            let left = Vec2::new(403.0, y);
+            let right = Vec2::new(475.0, y);
+            let (start, end) = if reverse { (right, left) } else { (left, right) };
+            ed.pointer = Some(start);
+            ed.pointer_down(PointerButton::Primary);
+            ed.pointer_moved(end);
+            ed.pointer_released();
+        };
+        stroke(&mut e, 270.0, false);
+        let guide = e.retopo.as_ref().unwrap().guide.as_ref().unwrap();
+        assert_eq!(guide.mirror, e.retopo_mirror());
+        assert_eq!(guide.points[0].x, 0.0);
+        stroke(&mut e, 300.0, true);
+        assert_retopo_mirror_seam(&e, 8, 18, 1);
+        stroke(&mut e, 330.0, false);
+        assert_retopo_mirror_seam(&e, 16, 27, 2);
+        e.undo();
+        assert_retopo_mirror_seam(&e, 8, 18, 1);
+        e.redo();
+        assert_retopo_mirror_seam(&e, 16, 27, 2);
+    }
+
+    #[test]
+    fn retopo_mirrored_contours_share_seam_edges_along_a_curved_tail() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        let tail = primitives::tube(
+            &[Vec3::new(0.0, -1.5, 0.0), Vec3::new(0.0, 0.0, 0.1), Vec3::new(0.0, 1.5, 0.65)],
+            &[0.62, 0.50, 0.38],
+            32,
+            true,
+        );
+        e.scene = Scene::new(Piece::new("Curved tail", tail));
+        e.camera.orthographic = true;
+        let bounds = e.scene.bounds();
+        e.camera.frame(bounds);
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Contour;
+        r.mirror = true;
+        r.contour_points = 13;
+
+        let cut = |ed: &mut Editor, x, y, reverse| {
+            let mid = ed.retopo_project(Vec3::new(x, y, 0.0)).unwrap();
+            let offset = Vec2::X * if reverse { -18.0 } else { 18.0 };
+            ed.pointer = Some(mid - offset);
+            ed.pointer_down(PointerButton::Primary);
+            ed.pointer_moved(mid + offset);
+            ed.pointer_released();
+        };
+        cut(&mut e, 0.2, -0.64, false);
+        let guide = e.retopo.as_ref().unwrap().guide.as_ref().expect("mirrored draft");
+        assert_eq!(guide.mirror, e.retopo_mirror());
+        assert_eq!(guide.points.len(), 14);
+        assert_eq!(e.scene.pieces.len(), 1);
+        e.undo();
+        assert!(e.retopo.as_ref().unwrap().guide.is_none());
+        e.redo();
+        assert!(e.retopo.as_ref().unwrap().guide.is_some());
+        cut(&mut e, -0.18, 0.07, true);
+        assert_retopo_mirror_seam(&e, 14, 28, 2);
+        cut(&mut e, 0.15, 0.66, false);
+        assert_retopo_mirror_seam(&e, 28, 42, 4);
+        assert_eq!(e.retopo_cage().unwrap().border_edges().len(), 28);
+        e.undo();
+        assert_retopo_mirror_seam(&e, 14, 28, 2);
+        e.redo();
+        assert_retopo_mirror_seam(&e, 28, 42, 4);
+    }
+
+    #[test]
+    fn retopo_edge_slide_moves_a_mirrored_contour_loop_on_the_surface() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        e.start_retopo();
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Contour;
+        r.mirror = true;
+        for y in [260.0, 300.0, 340.0] {
+            e.pointer = Some(Vec2::new(320.0, y));
+            e.pointer_down(PointerButton::Primary);
+            e.pointer_moved(Vec2::new(480.0, y));
+            e.pointer_released();
+        }
+        let cage = e.retopo_cage().unwrap();
+        assert_eq!(cage.quad_count(), 24, "{}", e.status);
+        let on_ring = |p: Vec3| p.y.abs() < 1e-5;
+        let pinned = cage.positions.iter().position(|&p| on_ring(p) && p.x == 0.0 && p.z < 0.0).unwrap() as u32;
+        let edge = cage
+            .edges()
+            .into_iter()
+            .find(|edge| {
+                edge.iter().all(|&v| {
+                    let p = cage.positions[v as usize];
+                    on_ring(p) && p.x >= 0.0 && p.z > 0.6
+                })
+            })
+            .expect("visible edge on the middle loop");
+        let [a, b] = edge.map(|v| e.retopo_project(cage.positions[v as usize]).unwrap());
+        let cursor = (a + b) * 0.5;
+        e.retopo_edit("Pin test vertex", |_, cage| {
+            cage.set_pinned(pinned, true);
+            true
+        });
+        let before = e.retopo_cage().unwrap().clone();
+        e.retopo.as_mut().unwrap().mode = DrawMode::Slide;
+        e.pointer = Some(cursor);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(cursor + Vec2::new(0.0, -16.0));
+        e.pointer_released();
+        let after = e.retopo_cage().unwrap().clone();
+        assert_eq!(before.faces, after.faces);
+        assert_eq!(after.positions[pinned as usize], before.positions[pinned as usize]);
+        let mut moved = 0;
+        for (&origin, &position) in before.positions.iter().zip(&after.positions) {
+            if origin != position {
+                assert!(on_ring(origin));
+                assert!(position.y > 0.0, "{position:?}");
+                assert!((position.length() - 1.0).abs() < 0.004, "{position:?}");
+                moved += 1;
+            }
+        }
+        assert_eq!(moved, 11, "{}", e.status);
+        assert_retopo_mirror_seam(&e, 24, 36, 4);
+        e.undo();
+        assert_eq!(e.retopo_cage().unwrap().positions, before.positions);
+        e.redo();
+        assert_eq!(e.retopo_cage().unwrap().positions, after.positions);
+    }
+
+    #[test]
+    fn retopo_edge_slide_can_move_one_edge_in_either_direction_and_cancel() {
+        use crate::retopo::DrawMode;
+        let mut e = editor();
+        let surface = Mesh::new(
+            vec![
+                Vec3::new(-1.0, -1.0, 0.0),
+                Vec3::new(1.0, -1.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(-1.0, 1.0, 0.0),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+        );
+        e.scene = Scene::new(Piece::new("Plane", surface));
+        let bounds = e.scene.bounds();
+        e.camera.frame(bounds);
+        e.start_retopo();
+        assert!(e.retopo_edit("Build test cage", |_, cage| {
+            for y in [-0.6, 0.0, 0.6] {
+                for x in [-0.6, 0.0, 0.6] {
+                    cage.add_vertex(Vec3::new(x, y, 0.0));
+                }
+            }
+            for a in [0, 1, 3, 4] {
+                assert!(cage.add_face(&[a, a + 1, a + 4, a + 3], Vec3::Z).is_some());
+            }
+            true
+        }));
+        let r = e.retopo.as_mut().unwrap();
+        r.mode = DrawMode::Slide;
+        r.mirror = false;
+        r.slide_loop = false;
+        let cursor = e.retopo_project(Vec3::new(0.0, -0.3, 0.0)).unwrap();
+        let before = e.retopo_cage().unwrap().positions.clone();
+        let revision = e.history.revision();
+        e.pointer = Some(cursor);
+        e.pointer_down(PointerButton::Primary);
+        for side in [-1.0, 1.0] {
+            e.pointer_moved(cursor + Vec2::X * 24.0 * side);
+            let adjusted = &e.retopo_cage().unwrap().positions;
+            let moved: Vec<_> = before.iter().zip(adjusted).filter(|(old, new)| old != new).collect();
+            assert_eq!(moved.len(), 2, "{}", e.status);
+            assert!(moved.iter().all(|(old, new)| (new.x - old.x) * side > 0.0 && new.z.abs() < 1e-5));
+        }
+        e.retopo_cancel_drag();
+        assert_eq!(e.retopo_cage().unwrap().positions, before);
+        assert_eq!(e.history.revision(), revision);
+    }
+
+    fn assert_retopo_mirror_seam(e: &Editor, quads: usize, vertices: usize, seam_edges: usize) {
+        use oxy_mesh::retopo::{corners, polygon_normal};
+        let cage = e.retopo_cage().unwrap();
+        let mirror = e.retopo_mirror().unwrap();
+        assert_eq!(cage.quad_count(), quads, "{}", e.status);
+        assert_eq!(cage.positions.len(), vertices);
+        assert!(cage.positions.iter().all(|&p| mirror.find(cage, p).is_some()));
+        for face in &cage.faces {
+            let points: Vec<_> = corners(face).iter().map(|&v| cage.positions[v as usize]).collect();
+            assert!(polygon_normal(&points).dot(points.iter().copied().sum()) > 0.0);
+        }
+        let seam: Vec<_> = cage
+            .edge_faces()
+            .into_iter()
+            .filter(|(edge, _)| edge.iter().all(|&v| cage.positions[v as usize].x == mirror.cx))
+            .collect();
+        assert_eq!(seam.len(), seam_edges);
+        assert!(seam.iter().all(|(_, faces)| faces.len() == 2));
+    }
 
     #[test]
     fn split_view_swaps_cameras_per_active_pane() {
@@ -15561,13 +15992,140 @@ mod tests {
     }
 
     #[test]
+    fn regular_fur_brushes_edit_guide_directions_with_undo_and_keep_roots_attached() {
+        use oxy_mesh::fur::{Coat, Settings};
+        let mut e = editor();
+        e.symmetry = Symmetry::default();
+        e.camera.snap(0.0, 0.0);
+        e.radius_on_model = true;
+        e.brush_radius_world = 0.42;
+        *e.strength_mut(BrushKind::Grab) = 0.9;
+        *e.strength_mut(BrushKind::Smooth) = 1.0;
+        *e.strength_mut(BrushKind::Pinch) = 1.0;
+        let mesh = &e.scene.active().mesh;
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
+        let rest = Arc::new(coat);
+        let positions = mesh.positions.clone();
+        let normals = mesh.normals.clone();
+        e.scene.active_mut().fur = Some(rest.clone());
+        e.toggle_fur_brushes();
+        assert!(e.fur_brushes_active());
+        assert_eq!(e.brush_kind, BrushKind::Grab);
+        let center = e.camera.project(Vec3::Z, e.canvas_size()).unwrap();
+        let motion = center + Vec2::new(33.0, 12.0);
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        assert!(matches!(e.drag, Drag::FurComb(_)));
+        let start = std::time::Instant::now();
+        e.pointer_moved(motion);
+        let grab_time = start.elapsed();
+        assert_ne!(e.scene.active().fur.as_ref(), Some(&rest));
+        e.pointer_moved(center);
+        e.pointer_up();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+        assert!(!e.can_undo(), "returning the grab to its starting point creates no undo entry");
+
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(motion);
+        e.cancel_drag();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(motion);
+        e.pointer_up();
+        let grabbed = e.scene.active().fur.as_ref().unwrap().clone();
+        assert_ne!(grabbed, rest);
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+        e.redo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&grabbed));
+
+        e.pick_brush_from_key(BrushKind::Smooth);
+        assert!(e.fur_brushes_active(), "changing brushes keeps the same target");
+        let start = std::time::Instant::now();
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        let smooth_time = start.elapsed();
+        e.pointer_up();
+        let smoothed = e.scene.active().fur.clone().unwrap();
+        assert_ne!(smoothed, grabbed);
+        e.pick_brush_from_key(BrushKind::Pinch);
+        assert!(e.fur_brushes_active());
+        let start = std::time::Instant::now();
+        e.pointer_down(PointerButton::Primary);
+        let pinch_time = start.elapsed();
+        e.pointer_moved(motion);
+        e.pointer_up();
+        let pinched = e.scene.active().fur.clone().unwrap();
+        assert_ne!(pinched, smoothed);
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&smoothed));
+        e.redo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&pinched));
+        eprintln!(
+            "Fur with {} strands: Grab {grab_time:?}, Smooth {smooth_time:?}, Pinch {pinch_time:?}",
+            rest.roots.len()
+        );
+        assert_eq!(pinched.roots, rest.roots);
+        assert_eq!(e.scene.active().mesh.positions, positions);
+        assert_eq!(e.scene.active().mesh.normals, normals);
+        let reopened = Scene::from_data(format::decode(&format::encode(&e.scene_data())).unwrap()).unwrap();
+        assert_eq!(reopened.active().fur.as_ref().unwrap().groom, pinched.groom);
+    }
+
+    #[test]
+    fn razor_and_extend_edit_an_ungroomed_coat_with_undo_and_cancel() {
+        use oxy_mesh::fur::{Coat, LengthTool, Settings};
+        let mut e = editor();
+        e.symmetry = Symmetry::default();
+        e.camera.snap(0.0, 0.0);
+        e.radius_on_model = true;
+        e.brush_radius_world = 0.42;
+        *e.strength_mut(e.brush_kind) = 1.0;
+        let mesh = &e.scene.active().mesh;
+        let rest = Arc::new(Coat::generate(&mesh.to_data(), Settings::for_span(2.0)));
+        let positions = mesh.positions.clone();
+        e.scene.active_mut().fur = Some(rest.clone());
+        let center = e.camera.project(Vec3::Z, e.canvas_size()).unwrap();
+        e.pointer = Some(center);
+
+        e.toggle_fur_length_tool(LengthTool::Razor);
+        assert!(e.fur_comb_active());
+        e.pointer_down(PointerButton::Primary);
+        e.cancel_drag();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        let shaved = e.scene.active().fur.clone().unwrap();
+        assert!(shaved.lengths.is_some());
+        assert!(shaved.groom.is_none());
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+        e.redo_scene();
+
+        e.toggle_fur_length_tool(LengthTool::Extend);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        let extended = e.scene.active().fur.clone().unwrap();
+        assert_ne!(extended, shaved);
+        assert_eq!(extended.roots, rest.roots);
+        assert_eq!(e.scene.active().mesh.positions, positions);
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&shaved));
+    }
+
+    #[test]
     fn grow_fur_is_undoable_and_preserves_roots_across_save_and_reopen() {
         let mut e = editor();
-        use oxy_mesh::fur::Settings;
+        use oxy_mesh::fur::{MAX_ROOTS, Settings};
+        e.scene.active_mut().mesh = oxy_mesh::primitives::plane(1, 1.0);
         let mesh = &mut e.scene.active_mut().mesh;
         let hidden: Vec<_> = (0..mesh.triangle_count()).map(|index| index % 2 == 0).collect();
         mesh.set_hidden(hidden.clone());
-        let settings = Settings { spacing: 0.15, ..Settings::for_span(2.0) };
+        let settings = Settings { spacing: 0.001, ..Settings::for_span(1.0) };
         e.generate_fur(settings);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !e.poll_job() {
@@ -15576,7 +16134,7 @@ mod tests {
         }
         assert_eq!(e.scene.pieces.len(), 1);
         let coat = e.scene.active().fur.clone().expect("the worker grows a coat");
-        assert!(!coat.roots.is_empty());
+        assert_eq!(coat.roots.len(), MAX_ROOTS);
         assert!(coat.roots.iter().all(|root| !hidden[root.triangle as usize]));
         e.undo();
         assert!(e.scene.active().fur.is_none());
@@ -21119,6 +21677,29 @@ Connections: {
         assert_eq!(again.positions, mesh.positions);
         assert_eq!(again.color, mesh.color);
         assert_eq!(again.mask, mesh.mask);
+    }
+
+    #[test]
+    fn surface_smooth_strength_saves_and_applies_when_holding_shift() {
+        use oxy_sculpt::{BrushPreset, SmoothMode};
+        let mut e = editor();
+        e.brush_kind = BrushKind::Smooth;
+        e.set_smooth_mode(SmoothMode::Surface);
+        *e.strength_mut(BrushKind::Smooth) = 2.75;
+        let preset = e.capture_preset("Surface finish");
+        let preset = BrushPreset::from_text(&preset.to_text()).unwrap();
+        assert_eq!(preset.smooth_mode, SmoothMode::Surface);
+        assert_eq!(preset.strength, 2.75);
+
+        let mut restored = editor();
+        restored.apply_preset(&preset);
+        restored.pick_brush_from_key(BrushKind::Draw);
+        restored.modifiers.shift = true;
+        let (kind, invert) = restored.effective_brush();
+        assert_eq!(kind, BrushKind::Smooth);
+        let stroke = restored.new_stroke(kind, invert, 0.2, 0.0);
+        assert_eq!(stroke.settings().smooth_mode, SmoothMode::Surface);
+        assert_eq!(stroke.settings().strength, 2.75);
     }
 
     #[test]
