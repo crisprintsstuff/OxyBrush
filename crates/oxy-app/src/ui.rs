@@ -3397,9 +3397,7 @@ fn quick_controls(ui: &mut Ui, ed: &mut Editor) {
     let strength_label = if shift_smooth { "Smooth Strength" } else { "Strength" };
     ui.label(RichText::new(strength_label).weak());
     tips::hover(
-        ui.add(crate::widgets::Bar(
-            egui::Slider::new(ed.strength_mut(k), 0.01..=1.0).max_decimals(2).trailing_fill(true),
-        )),
+        ui.add(crate::widgets::Bar(strength_slider(ed, k).trailing_fill(true))),
         if shift_smooth { "Smoothing intensity when holding Shift".to_string() } else { Cmd::Strength.tip() },
     );
     ui.label(RichText::new("Focal shift").weak());
@@ -3468,9 +3466,7 @@ fn quick_menu(ctx: &egui::Context, ed: &mut Editor) {
                         let strength_label = if shift_smooth { "Smooth Strength" } else { "Strength" };
                         ui.label(RichText::new(strength_label).weak().small());
                         tips::hover(
-                            ui.add(crate::widgets::Bar(
-                                egui::Slider::new(ed.strength_mut(k), 0.01..=1.0).max_decimals(2).trailing_fill(true),
-                            )),
+                            ui.add(crate::widgets::Bar(strength_slider(ed, k).trailing_fill(true))),
                             if shift_smooth {
                                 "Smoothing intensity when holding Shift".to_string()
                             } else {
@@ -3566,7 +3562,7 @@ fn pointer_slider(ctx: &egui::Context, ed: &mut Editor) {
                     ui.label(RichText::new(title).strong());
                     let slider = match ps.kind {
                         SliderKind::Size => size_slider(ed),
-                        SliderKind::Strength => egui::Slider::new(ed.strength_mut(k), 0.01..=1.0).max_decimals(2),
+                        SliderKind::Strength => strength_slider(ed, k),
                         SliderKind::PaintStrength => {
                             egui::Slider::new(ed.strength_mut(BrushKind::Paint), 0.01..=1.0).max_decimals(2)
                         }
@@ -5165,6 +5161,10 @@ fn gizmo_numeric_row(ui: &mut Ui, ed: &mut Editor, mode: GizmoMode) {
     }
 }
 
+fn strength_slider(ed: &mut Editor, kind: BrushKind) -> egui::Slider<'_> {
+    egui::Slider::new(ed.strength_mut(kind), 0.01..=kind.max_strength()).max_decimals(2)
+}
+
 /// The brush Size slider: points on screen, or world units on the model
 /// when the size is on the model (Brush > Size).
 fn size_slider(ed: &mut Editor) -> egui::Slider<'_> {
@@ -5335,14 +5335,17 @@ pub fn context_hint(ed: &Editor) -> String {
             (true, false) => "Retopology: click an edge to insert an edge loop",
             (false, true) => "Retopology: click to make the quad shown · drag to relax",
             _ if ed.tab_held => "Retopology: drag a border edge to pull out a quad",
-            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::RetopoMode::Contour) => {
+            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::DrawMode::Contour) => {
                 "Retopology: drag across a limb to cut a contour"
             }
-            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::RetopoMode::Strip) => {
+            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::DrawMode::Strip) => {
                 "Retopology: drag along the surface to draw a quad strip"
             }
-            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::RetopoMode::Strokes) => {
+            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::DrawMode::Strokes) => {
                 "Retopology: draw successive boundaries to bridge quads"
+            }
+            _ if ed.retopo.as_ref().is_some_and(|r| r.mode == crate::retopo::DrawMode::Slide) => {
+                "Retopology: drag an edge along the cage"
             }
             _ => "Retopology: click to place a point · drag to move · drag empty space: orbit",
         }
@@ -7596,7 +7599,7 @@ fn brush_section(ui: &mut Ui, ed: &mut Editor) {
             let strength_label = if shift_smooth { "Shift smooth" } else { "Strength" };
             ui.label(strength_label);
             tips::hover(
-                ui.add(crate::widgets::Bar(egui::Slider::new(ed.strength_mut(k), 0.01..=1.0).max_decimals(2))),
+                ui.add(crate::widgets::Bar(strength_slider(ed, k))),
                 if shift_smooth { "Smoothing intensity when holding Shift".to_string() } else { Cmd::Strength.tip() },
             );
             ui.end_row();
@@ -7621,6 +7624,26 @@ fn brush_section(ui: &mut Ui, ed: &mut Editor) {
                 ui.add(crate::widgets::Bar(egui::Slider::new(ed.gravity_mut(k), 0.0..=1.0).max_decimals(2))),
                 plain::GRAVITY,
             );
+            ui.end_row();
+        }
+        if ed.brush_kind == BrushKind::Smooth {
+            use oxy_sculpt::SmoothMode;
+
+            ui.label("Smooth mode");
+            let current = ed.smooth_mode(BrushKind::Smooth);
+            let mut selected = current;
+            egui::ComboBox::from_id_salt("smooth_mode").selected_text(current.label()).show_ui(ui, |ui| {
+                for mode in SmoothMode::ALL {
+                    let help = match mode {
+                        SmoothMode::Standard => "Average nearby vertices. Strength above 1 adds smoothing passes.",
+                        SmoothMode::Surface => "Reduce surface bumps with less shrinkage of larger forms.",
+                    };
+                    tips::hover(ui.selectable_value(&mut selected, mode, mode.label()), help);
+                }
+            });
+            if selected != current {
+                ed.set_smooth_mode(selected);
+            }
             ui.end_row();
         }
         if ed.brush_kind == BrushKind::KelvinGrab {
