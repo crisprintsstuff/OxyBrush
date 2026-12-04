@@ -1529,6 +1529,7 @@ pub struct Editor {
     /// sliders (RFC 0028).
     pub show_shading: bool,
     pub show_references: bool,
+    pub(crate) show_saved_cameras: bool,
     pub reference_alignment: Option<crate::references::Alignment>,
     reference_pick_pressed: bool,
     /// Set by the UI: export this part to a file.
@@ -1915,6 +1916,7 @@ impl Default for Editor {
             show_parts_bin: false, // remembered in settings as `recipe_box`; open from View > Recipe Box
             show_shading: false,
             show_references: false,
+            show_saved_cameras: false,
             reference_alignment: None,
             reference_pick_pressed: false,
             request_export_part: None,
@@ -2172,6 +2174,9 @@ impl Editor {
     /// current camera when it still matches (first time).
     pub fn set_split(&mut self, layout: crate::split_view::SplitLayout) {
         self.oxymorph_set_compare(false);
+        if layout.is_split() && self.shot_view {
+            self.set_shot_view(false);
+        }
         if layout.is_split() && !self.split.is_split() {
             // Fresh split: other pane starts as a useful orthographic front.
             let doc = &mut self.documents[self.active_document];
@@ -2955,7 +2960,7 @@ impl Editor {
     }
 
     /// Nearest visible piece under a ray: (index, hit).
-    fn pick_piece(&self, o: Vec3, d: Vec3) -> Option<(usize, oxy_mesh::RayHit)> {
+    pub(crate) fn pick_piece(&self, o: Vec3, d: Vec3) -> Option<(usize, oxy_mesh::RayHit)> {
         if let Some((pane, pair)) = self.oxymorph_comparison() {
             let index = self.scene.index_of(pane.source(pair)?)?;
             return self.scene.pieces[index].mesh.raycast(o, d).map(|hit| (index, hit));
@@ -2983,6 +2988,9 @@ impl Editor {
 
     pub fn pointer_down(&mut self, button: PointerButton) {
         let Some(p) = self.pointer else { return };
+        if self.viewing_shot().is_some() {
+            return;
+        }
         if matches!(self.drag, Drag::OxyMorphPaint | Drag::FurComb(_)) {
             self.pointer_up();
         }
@@ -4237,6 +4245,9 @@ impl Editor {
     /// dragging empty space does: the snap key (Shift, unless the keymap
     /// says otherwise) steps it by 45°. Also used by dragging the axis gizmo.
     pub fn orbit_by(&mut self, delta: Vec2) {
+        if self.viewing_shot().is_some() {
+            return;
+        }
         let pivot = self.orbit_pivot.filter(|_| self.orbit_around != crate::settings::OrbitAround::Centre);
         let turn = |camera: &mut Camera, snap: &mut Option<(f32, f32)>, snapping: bool| {
             if snapping {
@@ -4260,6 +4271,9 @@ impl Editor {
     /// Returns true if anything changed that needs a redraw.
     pub fn pointer_moved(&mut self, pos: Vec2) -> bool {
         let prev = self.pointer.replace(pos);
+        if self.viewing_shot().is_some() {
+            return false;
+        }
         if self.split_dragging {
             self.split_ratio = crate::split_view::drag_ratio(self.split, self.canvas_full, pos);
             self.apply_pane_canvas();
@@ -5597,6 +5611,9 @@ impl Editor {
     /// is in front of it, so the camera slows down at the model instead of
     /// passing into it (#419).
     pub fn zoom_camera(&mut self, steps: f32) {
+        if self.viewing_shot().is_some() {
+            return;
+        }
         if steps > 0.0 {
             let mut next = self.camera;
             next.zoom(steps);
@@ -5649,7 +5666,11 @@ impl Editor {
             self.oxymorph_history_step(false);
             return;
         }
-        if self.undo_per_piece && self.retopo.is_none() { self.undo_piece() } else { self.undo_scene() }
+        if self.undo_per_piece && self.retopo.is_none() && self.viewing_shot().is_none() {
+            self.undo_piece()
+        } else {
+            self.undo_scene()
+        }
     }
 
     /// Redo, following the same choice as [`Self::undo`].
@@ -5666,7 +5687,11 @@ impl Editor {
             self.oxymorph_history_step(true);
             return;
         }
-        if self.undo_per_piece && self.retopo.is_none() { self.redo_piece() } else { self.redo_scene() }
+        if self.undo_per_piece && self.retopo.is_none() && self.viewing_shot().is_none() {
+            self.redo_piece()
+        } else {
+            self.redo_scene()
+        }
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -5764,6 +5789,7 @@ impl Editor {
 
     /// Undo the last change in the whole scene, whichever piece it was on.
     pub fn undo_scene(&mut self) {
+        self.finish_shot_edit();
         if !self.prepare_undo(true) {
             return;
         }
@@ -5783,6 +5809,7 @@ impl Editor {
 
     /// Redo the last undone change in the whole scene.
     pub fn redo_scene(&mut self) {
+        self.finish_shot_edit();
         if !self.prepare_undo(false) {
             return;
         }
@@ -6022,6 +6049,7 @@ impl Editor {
     /// Switch the active document to `new_index`. Commits any active stroke
     /// cleanly before switching.
     pub fn switch_tab(&mut self, new_index: usize) {
+        self.finish_shot_edit();
         if new_index >= self.documents.len() || new_index == self.active_document {
             return;
         }
@@ -10802,6 +10830,10 @@ impl Editor {
     /// Centre and frame the active piece (F), or every visible piece when
     /// the active one is hidden.
     pub fn frame_active(&mut self) {
+        if self.viewing_shot().is_some() {
+            self.frame_shot();
+            return;
+        }
         if self.frame_oxymorph() {
             return;
         }
@@ -11624,6 +11656,37 @@ fn base_mesh(bytes: &[u8]) -> Mesh {
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    #[test]
+    fn saved_camera_framing_leaves_the_sculpt_view_alone() {
+        let mut e = editor();
+        e.canvas_full = [40.0, 60.0, 800.0, 600.0];
+        let sculpt = e.camera;
+        e.create_shot(false);
+        let mut shot = e.scene.cameras.active().unwrap().clone();
+        shot.output = [1080, 1920];
+        shot.focal_mm = 65.0;
+        e.change_shot(shot, false);
+        let (camera, gate) = e.shot_render(e.canvas_full).unwrap();
+        assert_eq!(gate, [271.25, 60.0, 337.5, 600.0]);
+        assert_eq!(camera.eye(), sculpt.eye(), "changing lens or aspect keeps camera position");
+        e.undo_scene();
+        assert_eq!(e.scene.cameras.active().unwrap().output, [1920, 1080]);
+        e.redo_scene();
+        assert_eq!(e.scene.cameras.active().unwrap().output, [1080, 1920]);
+        e.frame_shot();
+        e.orbit_by(Vec2::new(22.0, 14.0));
+        e.zoom_camera(1.0);
+        assert_eq!(e.camera, sculpt);
+
+        let expected = e.scene.cameras.clone();
+        let path = std::env::temp_dir().join(format!("oxy-presentation-camera-{}.oxb", std::process::id()));
+        oxy_doc::format::save(&e.scene_data(), &path).unwrap();
+        let mut reopened = editor();
+        reopened.open(&path);
+        assert_eq!(reopened.scene.cameras, expected);
+        std::fs::remove_file(path).unwrap();
+    }
+
     use super::*;
 
     #[test]

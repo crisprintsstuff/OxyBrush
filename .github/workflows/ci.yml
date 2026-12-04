@@ -55,7 +55,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-x11-0
-      - name: Test glass and X-ray on Vulkan software rendering
+      - name: Test glass, X-ray, and saved-camera output on software Vulkan
         env:
           WGPU_BACKEND: vulkan
         run: |
@@ -63,6 +63,7 @@ jobs:
           test -n "$VK_DRIVER_FILES"
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           cargo test -p oxy-render --test xray -- --ignored
+          cargo test -p oxy-app viewport_camera_export_uses_the_saved_frame -- --ignored
       - run: cargo build -p oxy-app
       - run: xvfb-run -a -s "-screen 0 1600x1000x24" env XDG_RUNTIME_DIR=/tmp ./target/debug/oxybrush --demo --screenshot screenshot.png
       - uses: actions/upload-artifact@v4

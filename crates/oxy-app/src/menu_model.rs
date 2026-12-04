@@ -57,6 +57,7 @@ pub enum MenuId {
     MaterialsPanel,
     DockMenu(DockMenu, PanelSide),
     ReferencesWindow,
+    SavedCamerasWindow,
     Xray,
     XrayScope(oxy_render::XrayScope),
     RecipeBox,
@@ -535,6 +536,7 @@ fn view_menu(ed: &Editor) -> Vec<Node> {
             );
             nodes
         }),
+        item(MenuId::SavedCamerasWindow, "Saved cameras…"),
         item(MenuId::ReferencesWindow, "References…"),
         sub(
             "Shading",
@@ -677,6 +679,7 @@ pub fn activate(ed: &mut Editor, ctx: &egui::Context, id: MenuId) -> Option<UiAc
         MenuId::Xray => ed.view.xray = !ed.view.xray,
         MenuId::XrayScope(scope) => ed.view.xray_scope = scope,
         MenuId::ReferencesWindow => ed.show_references = true,
+        MenuId::SavedCamerasWindow => ed.show_saved_cameras = true,
         MenuId::ShadingWindow => ed.show_shading = true,
         MenuId::MaterialsPanel => crate::ui::show_materials_panel(ctx, ed),
         MenuId::DockMenu(menu, side) => menu_dock::place(ctx, ed, menu, side),

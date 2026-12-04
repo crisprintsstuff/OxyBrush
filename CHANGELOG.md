@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Saved cameras.** In View > Saved cameras, save named views with a lens, framing, and output size. Export the selected camera as a PNG with the viewport renderer.
+
 ### Fixed
 
 - **Cloth Filter.** Gravity and resistance controls stay in place as effects activate. Gravity displays small values with at least two decimal places.
