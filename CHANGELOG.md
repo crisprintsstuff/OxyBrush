@@ -4,6 +4,11 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Smooth brush.** Type a strength up to 4.00 for additional smoothing passes. Surface mode smooths bumps with less shrinkage. Shift uses the same Smooth settings.
+- **Retopology.** Mirror Strokes, Draw Strip, and Contour across X with shared seam vertices. Start a strip on an open cage edge to snap it in place, or use Edge slide to move an edge or loop along the reference surface.
+
 ### Fixed
 
 - **Cloth Filter.** Gravity and resistance controls stay in place as effects activate. Gravity displays small values with at least two decimal places.
