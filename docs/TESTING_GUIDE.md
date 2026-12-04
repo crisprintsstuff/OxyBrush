@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-4.5.0-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-5.0.0-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -44,6 +44,14 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 5.0.0 smoke test
+
+1. **Smooth.** Type 4.00 into the Smooth strength field, compare Standard and Surface on a bumpy sphere, then hold Shift with another brush to use the saved settings.
+2. **Retopology.** Mirror a Contour or Strokes patch across X. Extend the cage with Draw strip from an open border, adjust Width and Segments, then Apply. Use Edge slide and check Undo and Redo.
+3. **Fur.** Grow a coat and try Grab, Smooth, Pinch, Scissors, Razor, and Extend under Materials > Fur. Tighten spacing, regenerate, save, and reopen. Check that local lengths survive rebind and print bake.
+4. **Saved cameras.** Create a shot from View > Saved cameras, set a portrait output size, check Camera view, and export PNG. Reopen the project and verify the same framing and pixel dimensions.
+5. **Cloth Filter.** Change Gravity from zero to 0.07. The Gravity and resistance controls should stay in place as the first effect activates.
 
 ## 4.5.0 smoke test
 

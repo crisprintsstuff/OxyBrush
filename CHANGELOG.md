@@ -4,6 +4,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-04
+
 ### Added
 
 - **Smooth brush.** Type a strength up to 4.00 for additional smoothing passes. Surface mode smooths bumps with less shrinkage. Shift uses the same Smooth settings.
