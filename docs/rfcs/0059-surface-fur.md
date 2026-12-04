@@ -1,6 +1,6 @@
 # RFC 0059 — Surface fur
 
-- **Status:** Viewport coats, guide combing, adaptive preview density, rebinding, and print baking implemented
+- **Status:** Viewport coats, guide combing, Grab/Smooth/Pinch grooming, local strand length edits, adaptive preview density, rebinding, and print baking implemented
 - **Scope:** Short groomable coats on sculpt pieces.
 
 ## Workflow
@@ -58,6 +58,14 @@ direction as the host deforms.
 The optional `FGR1` section stores the guide headings and strand weights
 with the coat. Binding indices refer to the saved root order, so the
 mesh's triangle packing during load leaves the groom intact.
+
+## Groom and edit length
+
+**Sculpt fur** directs Grab, Smooth, and Pinch at the coat. The mask, hidden faces, and symmetry apply to grooming. Each stroke records one Undo step. Roots stay attached while the brushes change the guide headings.
+
+Use **Scissors**, **Razor**, or **Extend** to trim, shave, or regrow a patch. Local lengths save in the optional `FTR1` section and survive rebinding. Both the viewport and print bake use the edited strands.
+
+Coats support up to 60,000 strands and the panel shows when the cap is reached. Coats above 20,000 strands use the optional `FUR2` section. Earlier versions can open the sculpt and skip the dense coat.
 
 ## Preview density
 

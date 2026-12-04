@@ -3093,7 +3093,7 @@ impl Editor {
         if !comparison && self.tube_pointer_down(p) {
             return;
         }
-        if self.fur_comb_active() {
+        if self.fur_comb_active() && !(self.fur_brushes_active() && self.brush_roles().ctrl) {
             let action = self.keymap.nav_action(NavButton::Left, self.active_modifiers());
             self.drag = if action.is_none()
                 && let Some(stroke) = self.start_fur_comb(p)
@@ -3102,6 +3102,7 @@ impl Editor {
             } else {
                 self.drag_for_nav(Some(action.unwrap_or(NavAction::Orbit)), button)
             };
+            self.dab_fur_on_press(p);
             return;
         }
         // Nothing to sculpt: a press orbits (or pans, if the keymap says so).
@@ -4961,7 +4962,7 @@ impl Editor {
         }
         if self.fur_comb_active() && matches!(self.drag, Drag::None) {
             self.fur_comb = None;
-            self.status = "Done combing".into();
+            self.status = "Done grooming fur".into();
             return;
         }
         if matches!(self.drag, Drag::OxyMorphPaint) {
@@ -9903,7 +9904,7 @@ impl Editor {
                 let mut updated = (*coat).clone();
                 updated.groom = Some(groom);
                 piece.fur = Some(Arc::new(updated));
-                "Drag on the surface to comb the coat".into()
+                "Fur guides ready. Drag on the surface to groom the coat.".into()
             }
             Ok(JobResult::Fur { coat, source, rebind }) => {
                 let doc = &mut self.documents[doc_idx];
@@ -15498,13 +15499,140 @@ mod tests {
     }
 
     #[test]
+    fn regular_fur_brushes_edit_guide_directions_with_undo_and_keep_roots_attached() {
+        use oxy_mesh::fur::{Coat, Settings};
+        let mut e = editor();
+        e.symmetry = Symmetry::default();
+        e.camera.snap(0.0, 0.0);
+        e.radius_on_model = true;
+        e.brush_radius_world = 0.42;
+        *e.strength_mut(BrushKind::Grab) = 0.9;
+        *e.strength_mut(BrushKind::Smooth) = 1.0;
+        *e.strength_mut(BrushKind::Pinch) = 1.0;
+        let mesh = &e.scene.active().mesh;
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
+        let rest = Arc::new(coat);
+        let positions = mesh.positions.clone();
+        let normals = mesh.normals.clone();
+        e.scene.active_mut().fur = Some(rest.clone());
+        e.toggle_fur_brushes();
+        assert!(e.fur_brushes_active());
+        assert_eq!(e.brush_kind, BrushKind::Grab);
+        let center = e.camera.project(Vec3::Z, e.canvas_size()).unwrap();
+        let motion = center + Vec2::new(33.0, 12.0);
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        assert!(matches!(e.drag, Drag::FurComb(_)));
+        let start = std::time::Instant::now();
+        e.pointer_moved(motion);
+        let grab_time = start.elapsed();
+        assert_ne!(e.scene.active().fur.as_ref(), Some(&rest));
+        e.pointer_moved(center);
+        e.pointer_up();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+        assert!(!e.can_undo(), "returning the grab to its starting point creates no undo entry");
+
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(motion);
+        e.cancel_drag();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(motion);
+        e.pointer_up();
+        let grabbed = e.scene.active().fur.as_ref().unwrap().clone();
+        assert_ne!(grabbed, rest);
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+        e.redo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&grabbed));
+
+        e.pick_brush_from_key(BrushKind::Smooth);
+        assert!(e.fur_brushes_active(), "changing brushes keeps the same target");
+        let start = std::time::Instant::now();
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        let smooth_time = start.elapsed();
+        e.pointer_up();
+        let smoothed = e.scene.active().fur.clone().unwrap();
+        assert_ne!(smoothed, grabbed);
+        e.pick_brush_from_key(BrushKind::Pinch);
+        assert!(e.fur_brushes_active());
+        let start = std::time::Instant::now();
+        e.pointer_down(PointerButton::Primary);
+        let pinch_time = start.elapsed();
+        e.pointer_moved(motion);
+        e.pointer_up();
+        let pinched = e.scene.active().fur.clone().unwrap();
+        assert_ne!(pinched, smoothed);
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&smoothed));
+        e.redo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&pinched));
+        eprintln!(
+            "Fur with {} strands: Grab {grab_time:?}, Smooth {smooth_time:?}, Pinch {pinch_time:?}",
+            rest.roots.len()
+        );
+        assert_eq!(pinched.roots, rest.roots);
+        assert_eq!(e.scene.active().mesh.positions, positions);
+        assert_eq!(e.scene.active().mesh.normals, normals);
+        let reopened = Scene::from_data(format::decode(&format::encode(&e.scene_data())).unwrap()).unwrap();
+        assert_eq!(reopened.active().fur.as_ref().unwrap().groom, pinched.groom);
+    }
+
+    #[test]
+    fn razor_and_extend_edit_an_ungroomed_coat_with_undo_and_cancel() {
+        use oxy_mesh::fur::{Coat, LengthTool, Settings};
+        let mut e = editor();
+        e.symmetry = Symmetry::default();
+        e.camera.snap(0.0, 0.0);
+        e.radius_on_model = true;
+        e.brush_radius_world = 0.42;
+        *e.strength_mut(e.brush_kind) = 1.0;
+        let mesh = &e.scene.active().mesh;
+        let rest = Arc::new(Coat::generate(&mesh.to_data(), Settings::for_span(2.0)));
+        let positions = mesh.positions.clone();
+        e.scene.active_mut().fur = Some(rest.clone());
+        let center = e.camera.project(Vec3::Z, e.canvas_size()).unwrap();
+        e.pointer = Some(center);
+
+        e.toggle_fur_length_tool(LengthTool::Razor);
+        assert!(e.fur_comb_active());
+        e.pointer_down(PointerButton::Primary);
+        e.cancel_drag();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        let shaved = e.scene.active().fur.clone().unwrap();
+        assert!(shaved.lengths.is_some());
+        assert!(shaved.groom.is_none());
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&rest));
+        e.redo_scene();
+
+        e.toggle_fur_length_tool(LengthTool::Extend);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        let extended = e.scene.active().fur.clone().unwrap();
+        assert_ne!(extended, shaved);
+        assert_eq!(extended.roots, rest.roots);
+        assert_eq!(e.scene.active().mesh.positions, positions);
+        e.undo_scene();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&shaved));
+    }
+
+    #[test]
     fn grow_fur_is_undoable_and_preserves_roots_across_save_and_reopen() {
         let mut e = editor();
-        use oxy_mesh::fur::Settings;
+        use oxy_mesh::fur::{MAX_ROOTS, Settings};
+        e.scene.active_mut().mesh = oxy_mesh::primitives::plane(1, 1.0);
         let mesh = &mut e.scene.active_mut().mesh;
         let hidden: Vec<_> = (0..mesh.triangle_count()).map(|index| index % 2 == 0).collect();
         mesh.set_hidden(hidden.clone());
-        let settings = Settings { spacing: 0.15, ..Settings::for_span(2.0) };
+        let settings = Settings { spacing: 0.001, ..Settings::for_span(1.0) };
         e.generate_fur(settings);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !e.poll_job() {
@@ -15513,7 +15641,7 @@ mod tests {
         }
         assert_eq!(e.scene.pieces.len(), 1);
         let coat = e.scene.active().fur.clone().expect("the worker grows a coat");
-        assert!(!coat.roots.is_empty());
+        assert_eq!(coat.roots.len(), MAX_ROOTS);
         assert!(coat.roots.iter().all(|root| !hidden[root.triangle as usize]));
         e.undo();
         assert!(e.scene.active().fur.is_none());

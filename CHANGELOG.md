@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Fur grooming.** Use Grab, Smooth, and Pinch to shape the coat. Scissors, Razor, and Extend edit local strand lengths. Tight spacing can grow up to 60,000 strands per coat.
+
 ### Fixed
 
 - **Cloth Filter.** Gravity and resistance controls stay in place as effects activate. Gravity displays small values with at least two decimal places.
