@@ -6,7 +6,7 @@
 
 Open **View > Saved cameras…** and choose **Add camera from view**. Name or duplicate the shot, adjust the camera and output dimensions, then choose **Camera view** to see the frame. Escape returns to the sculpt view. Camera edits support scene Undo and Redo without moving the sculpt viewport.
 
-Each shot is stored in the optional `CAMR` project section. Stable reads and writes the same shot data as Beta, including focus and exposure settings used by the path tracer.
+Each shot is stored in the optional `CAMR` project section. Stable reads and writes the same shot data as Beta, including focus and exposure settings and the optional `PLIT` lighting preference used by the path tracer.
 
 ## Viewport PNG export
 

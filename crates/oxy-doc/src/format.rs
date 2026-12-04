@@ -8,6 +8,7 @@
 //! All integers are little-endian. Sections:
 //! - `META`: UTF-8 `key=value` lines (`app`, `active`).
 //! - `CAMR` (optional): saved presentation cameras. See `encode_cameras`.
+//! - `PLIT` (optional, after `CAMR`): u32 IDs of shots that use viewport lights in Beta Presentation.
 //! - `PIEC`: one piece: `name_len:u32 name:utf8 visible:u8 vcount:u32
 //!   tcount:u32 positions:f32*3v triangles:u32*3t mask:f32*v groups:u32*t
 //!   hidden:u8*t`.
@@ -546,6 +547,16 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
     }
     if !scene.cameras.shots.is_empty() {
         sections.push((*b"CAMR", encode_cameras(&scene.cameras)));
+        let viewport_lit: Vec<_> = scene
+            .cameras
+            .shots
+            .iter()
+            .filter(|shot| shot.use_viewport_lights)
+            .flat_map(|shot| shot.id.to_le_bytes())
+            .collect();
+        if !viewport_lit.is_empty() {
+            sections.push((*b"PLIT", viewport_lit));
+        }
     }
 
     let mut out = Vec::new();
@@ -703,6 +714,7 @@ fn decode_cameras(data: &[u8]) -> Option<crate::cameras::ShotCameras> {
             output,
             orthographic: flags & 1 != 0,
             depth_of_field: flags & 2 != 0,
+            use_viewport_lights: false,
             target: Vec3::new(r.f32().ok()?, r.f32().ok()?, r.f32().ok()?),
             distance: r.f32().ok()?,
             yaw: r.f32().ok()?,
@@ -985,7 +997,8 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
         let morph = &tag == b"OMPH";
         let fur_colors = &tag == b"FCL1";
         let cameras = &tag == b"CAMR";
-        if !morph && !cameras && !fur_colors && raw_len > MAX_SECTION_BYTES {
+        let camera_lights = &tag == b"PLIT";
+        if !morph && !cameras && !fur_colors && !camera_lights && raw_len > MAX_SECTION_BYTES {
             return Err(Error::Corrupt("section too large".into()));
         }
         let packed = r.take(usize::try_from(packed_len).map_err(|_| truncated())?)?;
@@ -1000,6 +1013,10 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
             log::warn!("ignoring oversized presentation camera section");
             continue;
         }
+        if camera_lights && (!raw_len.is_multiple_of(4) || raw_len > (4 * crate::cameras::MAX_SHOTS) as u64) {
+            log::warn!("ignoring malformed camera lighting preferences");
+            continue;
+        }
         if &tag == b"REFI"
             && (scene.references.len() >= crate::MAX_REFERENCE_IMAGES
                 || raw_len > (crate::MAX_REFERENCE_BYTES - reference_bytes + 2048) as u64)
@@ -1009,14 +1026,14 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
         }
         let raw = match lz4_flex::block::decompress(packed, raw_len as usize) {
             Ok(raw) => raw,
-            Err(_) if morph || cameras || fur_colors => {
+            Err(_) if morph || cameras || fur_colors || camera_lights => {
                 log::warn!("ignoring damaged {} section", String::from_utf8_lossy(&tag));
                 continue;
             }
             Err(e) => return Err(Error::Corrupt(format!("decompression failed: {e}"))),
         };
         if crc32fast::hash(&raw) != crc {
-            if morph || cameras || fur_colors {
+            if morph || cameras || fur_colors || camera_lights {
                 log::warn!("ignoring {} section with a bad checksum", String::from_utf8_lossy(&tag));
                 continue;
             }
@@ -1473,6 +1490,13 @@ pub fn decode(data: &[u8]) -> Result<SceneData> {
                 Some(saved) => scene.oxymorph = Some(saved),
                 None => log::warn!("ignoring unsupported or damaged OxyMorph session"),
             },
+            b"PLIT" => {
+                for id in raw.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes) {
+                    if let Some(shot) = scene.cameras.shots.iter_mut().find(|shot| shot.id == id) {
+                        shot.use_viewport_lights = true;
+                    }
+                }
+            }
             b"CAMR" => match decode_cameras(&raw) {
                 Some(saved) => scene.cameras = saved,
                 None => log::warn!("ignoring unsupported or damaged presentation cameras"),
@@ -2901,7 +2925,7 @@ mod tests {
 
         let mut scene = sample();
         scene.cameras.shots = vec![
-            Shot { id: 3, name: "Front study".into(), ..Shot::default() },
+            Shot { id: 3, name: "Front study".into(), use_viewport_lights: true, ..Shot::default() },
             Shot {
                 id: 7,
                 name: "Portrait".into(),
@@ -2919,6 +2943,12 @@ mod tests {
         let decoded = decode(&bytes).unwrap();
         assert_eq!(decoded.cameras, scene.cameras);
         assert_eq!(crate::Scene::from_data(decoded).unwrap().cameras, scene.cameras);
+        let lights = bytes.windows(4).rposition(|w| w == b"PLIT").unwrap();
+        let mut missing_lights = bytes.clone();
+        missing_lights[lights + 24] ^= 0xff;
+        let recovered = decode(&missing_lights).unwrap();
+        assert!(!recovered.cameras.shots[0].use_viewport_lights);
+        assert_eq!(recovered.cameras.active(), scene.cameras.active());
         let at = bytes.windows(4).rposition(|w| w == b"CAMR").unwrap();
         bytes[at + 28] ^= 0xff;
         let recovered = decode(&bytes).unwrap();
