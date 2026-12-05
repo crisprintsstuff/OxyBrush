@@ -30,6 +30,7 @@ pub enum UiAction {
     SaveThenContinue,
     /// Load a grayscale image as a brush alpha.
     LoadAlpha,
+    LoadSurfaceNoiseAlpha,
     LoadReference,
     /// Save the selected alpha as a PNG.
     ExportAlpha,
@@ -1043,7 +1044,9 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     dialogs(ui, ed, &mut action);
     crate::deform_ui::deform_window(ui.ctx(), ed);
     crate::cloth_ui::window(ui.ctx(), ed);
-    crate::surface_noise_ui::surface_noise_window(ui.ctx(), ed);
+    if crate::surface_noise_ui::surface_noise_window(ui.ctx(), ed) {
+        action = Some(UiAction::LoadSurfaceNoiseAlpha);
+    }
     crate::oxymorph::window(ui.ctx(), ed, &mut action);
     crate::scale_cover_ui::scale_cover_window(ui.ctx(), ed);
     crate::color_filter_ui::color_filter_window(ui.ctx(), ed);
