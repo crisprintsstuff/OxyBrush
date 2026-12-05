@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Limit to Segment.** Bound Line and Curve cuts for Plane Clip, Line Split, and Cut Away at the drawn endpoints.
+
 ## [5.0.0] - 2026-12-04
 
 ### Added
