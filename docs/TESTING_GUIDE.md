@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-5.0.0-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-5.0.1-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -44,6 +44,11 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 5.0.1 smoke test
+
+1. Choose Plane Clip, Line Split, or Cut Away. Enable **Limit to Segment** in the cutter shape picker. Draw a short Line or a bent Curve and check the geometry outside the end guides. Hold Alt to switch sides.
+2. Open **Tools > Surface Noise…** and load a small alpha image. Adjust the projection plane, scale, offsets, and rotation. Enable **Invert**, then check Apply and Undo.
 
 ## 5.0.0 smoke test
 
