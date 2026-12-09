@@ -32,6 +32,9 @@
   <a href="https://venmo.com/CrisPrintsStuff">
     <img src="https://img.shields.io/badge/Venmo-3D95CE?style=for-the-badge&logo=venmo&logoColor=white" alt="Venmo" />
   </a>
+  <a href="https://paypal.me/CrisPrintsStuff">
+    <img src="https://img.shields.io/badge/PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="PayPal" />
+  </a>
 </p>
 
 ![OxyBrush with two pieces: a sculpted sphere and a cube, with the brush shelf on the left, the toolbar on top and the settings panel on the right](docs/images/screenshot.png)
