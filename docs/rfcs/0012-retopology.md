@@ -155,3 +155,17 @@ makes a face. Each bridge is one undo step. Both lines project onto the
 sculpt under the pointer. A missing surface hit or folded bridge leaves
 the current boundary and cage intact. Like Strip, Strokes follows the
 side you draw. [#690](https://github.com/crisprintsstuff/OxyBrush/issues/690)
+### Cage visibility
+
+Drawing and picking share a current-camera visibility check. Front-facing
+wires and fill are clipped into visible fragments as the camera, cage or
+occluders change. Loose points behind visible scene pieces are hidden. Edges can have several exposed sections, including a clear middle
+between two covered ends. The live sculpt allows a bounded offset for
+straight cage chords that dip below a nearby, similarly oriented surface.
+Other visible pieces use their actual geometry for occlusion.
+
+The visibility check uses bounded screen-space sampling and caches its
+results for unchanged views. Very thin or distant occluders can fall
+between samples. Regression scenes cover camera orbits, a fully hidden
+patch, a foreground strip crossing an edge and face, and separate objects
+covering both ends. [Beta #102](https://github.com/crisprintsstuff/OxyBrush-Beta/issues/102)
