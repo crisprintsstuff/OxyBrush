@@ -4,6 +4,20 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Decimate preview.** Set a triangle count or percentage reduction, compare the original and reduced mesh, then apply the preview in one Undo step. [RFC 0075](docs/rfcs/0075-dedicated-decimate.md)
+
+### Changed
+
+- **Shading.** View > Shading… opens one movable panel for viewport shading controls, including Backface culling.
+- **Mesh memory.** Mesh construction frees temporary arrays sooner, and editable duplicates share read-only topology tables.
+
+### Fixed
+
+- **Brush presets.** With Settings per brush enabled, the first visit to a brush uses its own defaults, even after loading a custom preset with a different alpha or falloff.
+- **Retopology.** Visible portions of partially covered cage faces and edges now draw and accept picks.
+
 ## [5.0.2] - 2026-12-09
 
 ### Documentation

@@ -4,7 +4,6 @@ use crate::editor::{Drag, Editor};
 use crate::retopo::{DrawMode, Hit, RetopoDrag};
 use egui::{Color32, RichText, Stroke};
 use glam::Vec2;
-use oxy_mesh::retopo::corners;
 
 const HELP: &[(&str, &str)] = &[
     ("Click", "place a point on the surface"),
@@ -309,16 +308,19 @@ pub fn overlay(ui: &egui::Ui, ed: &mut Editor, canvas: egui::Rect) {
         }
     }
 
-    for f in &cage.faces {
-        let pts: Option<Vec<egui::Pos2>> = corners(f).iter().map(|&v| at(v)).collect();
-        if let Some(pts) = pts {
-            painter.add(egui::Shape::convex_polygon(pts, FACE, Stroke::NONE));
+    let mut fill = egui::Mesh::default();
+    for triangle in r.visible_faces.iter().flatten() {
+        let start = fill.vertices.len() as u32;
+        for &point in triangle {
+            fill.colored_vertex(to_ui(point), FACE);
         }
+        fill.add_triangle(start, start + 1, start + 2);
     }
-    for [a, b] in cage.edges() {
-        if let (Some(pa), Some(pb)) = (at(a), at(b)) {
-            painter.line_segment([pa, pb], Stroke::new(1.5, EDGE));
-        }
+    if !fill.is_empty() {
+        painter.add(egui::Shape::mesh(fill));
+    }
+    for edge in &r.visible_edges {
+        painter.line_segment(edge.points.map(to_ui), Stroke::new(1.5, EDGE));
     }
     let open = cage.open_vertices();
     let used = cage.used();
@@ -425,18 +427,28 @@ pub fn overlay(ui: &egui::Ui, ed: &mut Editor, canvas: egui::Rect) {
             }
         }
         Some(Hit::Edge(a, b, t)) => {
-            if let (Some(pa), Some(pb)) = (at(a), at(b)) {
+            if let Some(edge) = r.visible_edge_at(a, b, t) {
+                let [pa, pb] = edge.points.map(to_ui);
                 painter.line_segment([pa, pb], Stroke::new(3.0, color));
                 if m.ctrl && !m.shift {
                     // Where the new loop would cross this edge.
-                    painter.circle_filled(pa + (pb - pa) * t, 4.0, color);
+                    let [start, end] = edge.range;
+                    let along = ((t - start) / (end - start).max(1e-6)).clamp(0.0, 1.0);
+                    painter.circle_filled(pa.lerp(pb, along), 4.0, color);
                 }
             }
         }
         Some(Hit::Face(f)) => {
-            let pts: Option<Vec<egui::Pos2>> = corners(&cage.faces[f]).iter().map(|&v| at(v)).collect();
-            if let Some(pts) = pts {
-                painter.add(egui::Shape::closed_line(pts, Stroke::new(2.0, color)));
+            if let Some(fragments) = r.visible_faces.get(f) {
+                let mut fill = egui::Mesh::default();
+                for triangle in fragments {
+                    let start = fill.vertices.len() as u32;
+                    for &point in triangle {
+                        fill.colored_vertex(to_ui(point), color.gamma_multiply(0.35));
+                    }
+                    fill.add_triangle(start, start + 1, start + 2);
+                }
+                painter.add(egui::Shape::mesh(fill));
             }
         }
         None => {}

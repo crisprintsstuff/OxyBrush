@@ -1196,6 +1196,7 @@ pub enum JobResult {
         coat: Arc<oxy_mesh::fur::Coat>,
         source: [u64; 3],
     },
+    DecimationPreview(Box<crate::decimate_ui::Preview>),
     /// A new mesh (remesh, merge, decimate); subdivision levels are dropped.
     Mesh(Mesh),
     ProjectedDetail {
@@ -2820,6 +2821,8 @@ impl Editor {
         self.new_tab_material = s.new_tab_material;
         self.new_tab_matcap = s.new_tab_matcap;
         self.new_tab_custom_matcap = s.new_tab_custom_matcap.clone();
+        self.settings_per_brush = s.settings_per_brush;
+        self.size_per_brush = s.size_per_brush;
         if !s.remember_brushes {
             return;
         }
@@ -2845,9 +2848,7 @@ impl Editor {
         for &(k, v) in &s.brush_gravity {
             *self.gravity_mut(k) = v;
         }
-        self.settings_per_brush = s.settings_per_brush;
         self.lighter_inactive = s.lighter_inactive;
-        self.size_per_brush = s.size_per_brush;
         self.brush_looks =
             s.brush_looks.iter().filter(|l| l.kind != self.brush_kind).map(|l| (l.kind, l.clone())).collect();
         if let Some(brush) = &s.brush {
@@ -3010,6 +3011,21 @@ impl Editor {
                 return;
             }
             self.activate_pane_at(p);
+        }
+        if let Some(piece) = crate::decimate_ui::preview_piece(&self.documents[self.active_document])
+            && self.preview_in_place() == Some(piece)
+        {
+            // The reduced surface is for review. Drag to inspect it without
+            // sculpting the original mesh behind the preview.
+            let nav_button = match button {
+                PointerButton::Primary => NavButton::Left,
+                PointerButton::Secondary => NavButton::Right,
+                PointerButton::Middle => NavButton::Middle,
+            };
+            let nav = self.keymap.nav_action(nav_button, self.active_modifiers());
+            self.drag =
+                self.drag_for_nav(nav.or((button == PointerButton::Primary).then_some(NavAction::Orbit)), button);
+            return;
         }
         self.reference_pick_pressed = button == PointerButton::Primary && crate::references::pick_alignment(self, p);
         if self.reference_pick_pressed {
@@ -6469,6 +6485,7 @@ impl Editor {
         self.curve = None;
         self.scene.set_active(i);
         self.brush_kind = BrushKind::CurveMove;
+        self.sync_brush_look();
         self.brush_radius_pt = c.radius_pt;
         *self.strength_mut(BrushKind::CurveMove) = c.strength;
         self.falloff = Falloff::ALL.get(c.falloff as usize).copied().unwrap_or_default();
@@ -7605,6 +7622,7 @@ impl Editor {
                 };
                 if what == LastStrokeAs::CurveMove {
                     self.brush_kind = BrushKind::CurveMove;
+                    self.sync_brush_look();
                 }
                 let invert = what == LastStrokeAs::Curve && last.invert;
                 self.begin_curve_points(kind, invert, points, Some(last.paint_seed));
@@ -8359,6 +8377,9 @@ impl Editor {
             || doc.extract_preview.is_some()
             || doc.curve.as_ref().is_some_and(|c| c.living_stroke.is_none());
         if !others {
+            if crate::decimate_ui::preview_piece(doc).is_some() {
+                return crate::decimate_ui::preview_mesh(&mut self.documents[active]);
+            }
             if self.poly_smooth_piece().is_some() {
                 return self.poly_smooth_mesh_mut();
             }
@@ -8421,6 +8442,9 @@ impl Editor {
         }
         if self.insert_preview.is_some() || self.extract_preview.is_some() {
             return None;
+        }
+        if let Some(id) = crate::decimate_ui::preview_piece(&self.documents[self.active_document]) {
+            return Some(id);
         }
         if let Some(id) = self.poly_smooth_piece() {
             return Some(id);
@@ -9497,15 +9521,6 @@ impl Editor {
         });
     }
 
-    pub fn decimate_active(&mut self) {
-        if !self.need_piece() {
-            return;
-        }
-        let count = self.scene.active().mesh.triangle_count();
-        let target = ((count as f32 * self.decimate_percent / 100.0) as usize).max(4);
-        self.decimate_to(target);
-    }
-
     /// Make the active piece symmetric across `axis` (0 = X, 1 = Y, 2 = Z)
     /// through its symmetry centre: keep the half on the `keep_positive`
     /// side, replace the other half with its mirror image and weld the two
@@ -9541,7 +9556,11 @@ impl Editor {
             return;
         }
         let mesh = self.scene.active().mesh.clone();
-        let count = mesh.triangle_count().max(1);
+        let count = mesh.triangle_count();
+        if count <= 4 {
+            self.status = "Select a piece with more than four triangles to decimate".into();
+            return;
+        }
         let target = target.clamp(4, count);
         self.decimate_percent = (target as f32 / count as f32 * 100.0).clamp(1.0, 90.0);
         self.start_job(format!("Decimate to {target} triangles"), Vec::new(), move || {
@@ -9864,6 +9883,9 @@ impl Editor {
     fn apply_job_result(&mut self, doc_idx: usize, job: Job, result: Result<JobResult, String>, secs: f32) -> String {
         let is_active = doc_idx == self.active_document;
         match result {
+            Ok(JobResult::DecimationPreview(preview)) => {
+                crate::decimate_ui::finish(&mut self.documents[doc_idx], *preview)
+            }
             Ok(JobResult::MorphBind(binding)) => self.install_morph_binding(doc_idx, binding),
             Ok(JobResult::MorphExported(path)) => format!("Exported animated OxyMorph mix to {}", path.display()),
             Ok(JobResult::ViewportImage(image)) => {
@@ -18387,11 +18409,64 @@ mod tests {
     }
 
     #[test]
+    fn custom_preset_does_not_change_unvisited_brushes() {
+        let mut e = Editor::default();
+        e.remember_brushes = true;
+        e.sync_brush_look();
+        let mut preset = oxy_sculpt::BrushPreset::new("Square clay", BrushKind::Clay);
+        preset.falloff = Falloff::Constant;
+        preset.alpha = Some("Square".into());
+        preset.spacing = 0.4;
+        preset.stroke_mode = StrokeMode::Stamp.key().into();
+        e.apply_preset(&preset);
+        let square = e.alpha.expect("the built-in Square alpha was loaded");
+        assert_eq!((e.falloff, e.alpha), (Falloff::Constant, Some(square)));
+
+        // Also paint can set color jitter before the Paint brush has been used.
+        let jitter = oxy_sculpt::PaintJitter { hue: 15.0, ..Default::default() };
+        e.set_brush_also_paint(true);
+        e.set_paint_jitter(jitter);
+        *e.gravity_mut(BrushKind::Grab) = 0.3;
+        for kind in [BrushKind::Grab, BrushKind::Paint, BrushKind::Inflate, BrushKind::Draw] {
+            e.pick_brush_from_key(kind);
+            e.sync_brush_look();
+            assert_eq!((e.falloff, e.alpha), (Falloff::Smooth, None), "{kind:?}");
+            assert_eq!((e.spacing, e.stroke_mode), (0.15, StrokeMode::Freehand));
+        }
+        e.pick_brush_from_key(BrushKind::Clay);
+        e.sync_brush_look();
+        assert_eq!((e.falloff, e.alpha), (Falloff::Constant, Some(square)));
+        assert_eq!((e.spacing, e.stroke_mode), (0.4, StrokeMode::Stamp));
+        assert_eq!(e.paint_jitter(BrushKind::Paint), jitter);
+
+        let prefs = crate::settings::Settings::from_text(&e.settings().to_text());
+        let mut reopened = Editor::default();
+        reopened.apply_settings(&prefs);
+        for kind in [BrushKind::Smooth, BrushKind::Grab] {
+            reopened.pick_brush_from_key(kind);
+            reopened.sync_brush_look();
+            assert_eq!((reopened.falloff, reopened.alpha), (Falloff::Smooth, None), "{kind:?}");
+        }
+        assert_eq!(reopened.gravity(BrushKind::Grab), 0.3);
+    }
+
+    #[test]
+    fn shared_brush_settings_work_without_remembering_looks() {
+        let mut e = Editor::default();
+        let prefs = crate::settings::Settings { settings_per_brush: false, ..Default::default() };
+        e.apply_settings(&prefs);
+        e.sync_brush_look();
+        e.falloff = Falloff::Constant;
+        e.pick_brush_from_key(BrushKind::Grab);
+        e.sync_brush_look();
+        assert_eq!(e.falloff, Falloff::Constant);
+    }
+
+    #[test]
     fn decimate_job() {
         let mut e = editor();
         let n = e.scene.active().mesh.triangle_count();
-        e.decimate_percent = 25.0;
-        e.decimate_active();
+        e.decimate_to(n / 4);
         wait_job(&mut e);
         assert!(e.scene.active().mesh.triangle_count() < n / 2);
     }
@@ -22174,7 +22249,9 @@ Connections: {
         e.add_level();
         e.invert_mask();
         e.subdivide(true);
-        e.decimate_active();
+        crate::decimate_ui::open(&mut e);
+        assert!(e.decimate_draft.is_none());
+        e.decimate_to(100);
         e.merge_visible();
         e.export(std::path::Path::new("/tmp/oxy-empty-export-should-not-exist.obj"));
         assert!(e.poly_edit.is_none());

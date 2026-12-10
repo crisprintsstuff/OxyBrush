@@ -221,7 +221,7 @@ The Spray slider scatters dabs around the stroke. The Stabilizer slider makes th
 - Clear color returns to unpainted. Use the Pearl or Grey clay material to see true colors.\n\
 - Color is saved in projects, follows subdivision levels, and is kept through remesh and decimate.\n\
 - Painted models from other apps come in with their colors: import an OBJ (colors after each vertex, or the #MRGB comment blocks some sculpting apps write) or a PLY with vertex colors. Nothing needs turning on; paint over them as usual. OBJ, PLY and glTF exports carry the colors back out.\n\
-- View > Shading > Show vertex color (also in the Vertex color menu) hides the colors to see the form in plain clay, and shows them again. They're kept while hidden; painting or filling shows them again.",
+- Turn off Show vertex color in the Shading panel or Vertex color menu to see the form in plain clay. Painting or filling shows the colors again.",
     },
     Topic {
         title: "Posing and the transform gizmo",
@@ -343,7 +343,7 @@ Dynamic detail, remesh, subdivision and Close holes change the vertices, so thos
     Topic {
         title: "Lights and shadows",
         keywords: "lights lighting shadows sun spot area soft box lamp viewport shading render matcap softness",
-        body: "View > Shading > Light the viewport shades the model with lights instead of the material; View > Shading > Lights… sets them up. There are four lights: each can be a Sun (a direction), a Point (a position), a Spot (a cone aimed at a point) or an Area light (a round light with a size, facing a point, like a soft box), with its own color, brightness and shadows. An area light's shadows are sharp where things touch and softer further away; a bigger light gives softer light and shadows. Softness sets how gently each light fades where the surface turns away from it, and how soft its shadow edges are. Follow the view keeps a light in place relative to you, so the model turns under it as you orbit.\n\nLight the matcap keeps your matcap as the material: the lights brighten it where they shine and their shadows darken it.\n\n\
+        body: "Open View > Shading… and enable Light the viewport to light the model. Use Lights… in that panel to set up the lights. There are four lights: each can be a Sun (a direction), a Point (a position), a Spot (a cone aimed at a point) or an Area light (a round light with a size, facing a point, like a soft box), with its own color, brightness and shadows. An area light's shadows are sharp where things touch and softer further away; a bigger light gives softer light and shadows. Softness sets how gently each light fades where the surface turns away from it, and how soft its shadow edges are. Follow the view keeps a light in place relative to you, so the model turns under it as you orbit.\n\nLight the matcap keeps your matcap as the material: the lights brighten it where they shine and their shadows darken it.\n\n\
 While the Lights window is open, numbered dots show the lights in the viewport: drag one to move its light (a sun's dot sets its direction; a spot's diamond sets where it aims). Shadows come from suns, spots and area lights; each one redraws the model once more per frame, and an area light's soft shadows cost a little more to draw, so turn shadows off for lights that don't need them on very dense meshes.",
     },
     Topic {
@@ -353,7 +353,7 @@ While the Lights window is open, numbered dots show the lights in the viewport: 
 A closed model is filled solid. A model with holes has them patched first, so it comes out solid too; an open sheet (a plane, a flat patch) has nothing inside to fill, and the status bar says so. For a wall instead, tick Shell: set its Thickness (in scene units; a standard-size piece is 2 across) and which way the wall goes from the surface (Outward, Both sides or Inward). A sheet gets that thickness; a closed model comes out hollow. Make the wall at least two voxels thick, or raise the resolution.\n\n\
 OxyRemesh in the Topology panel generates a quad-dominant mesh. It tests fitted charts with integer-aligned seams and falls back to other extraction paths if coverage or topology checks fail. A closed sculpt needs a closed result.\n\
 \n\
-Decimate reduces the triangle count to the Keep percentage while preserving the shape, for export or to lighten a heavy piece. These operations run in the background and can be undone.\n\n\
+Mesh > Decimate… reduces the triangle count while preserving the shape. Enter a percentage to remove or a target triangle count. Preview calculates the result in the background. Switch between Original and Reduced to compare them, then Apply to use the preview or Cancel to discard it. Undo restores the original mesh, UVs and subdivision levels.\n\n\
 **Project detail** (Mesh menu or the command palette) projects the active piece onto the other visible pieces, so a clean remesh or cage picks up a high-detail sculpt without changing its triangles. Mesh > Project onto… picks one source piece. Mask the areas you want to hold in place. Enable Mesh > Transfer vertex color to sample paint from the same source surface. Soft masks reduce movement and color transfer. Subdivision levels are removed when the piece changes. Undo restores the piece in one step. Use the Scene Project brush to project a local area.",
     },
     Topic {
@@ -379,14 +379,14 @@ The Touch layout has no mouse hover. Press and hold a control to read what it do
     },
     Topic {
         title: "Shading and materials",
-        keywords: "material matcap ambient occlusion cavity view look flat faceted hard edge angle custom image background gradient color backdrop",
-        body: "View > Material picks the look of the clay. Ambient occlusion darkens folds and the inside of shapes, and cavity shading darkens creases and pores, so detail reads clearly; set both in View > Shading, or toggle them with the ball button in the view strip.\n\n\
+        keywords: "material matcap ambient occlusion cavity view look flat faceted hard edge angle backface culling custom image background gradient color backdrop",
+        body: "View > Material picks the look of the clay. Ambient occlusion darkens folds and enclosed areas. Cavity shading helps creases and pores read clearly. Adjust both in the movable panel from View > Shading… or toggle them with the ball button in the view strip.\n\n\
 - Each piece can have its own material: in the material picker (or View > Material) set For to the piece (its name, then only), then pick one; it applies to the active piece and is saved with the project. Use the scene's material puts it back. Whole scene sets the material every other piece shows. Up to 8 different piece materials show at once; with viewport lights on, all pieces use the lit surface, unless Light the matcap is on (Lights window), which keeps each piece's material under the lights.\n\
 - Load matcap… (in the material picker or the View menu) uses your own PNG or JPEG image of a lit sphere; it is kept for next time. Right-click it in the picker to remove it.\n\
-- View > Flat shading shows every polygon as a flat facet.\n\
-- View > Shading > Hard edge angle sets how sharp a corner must be before the faces there shade flat (40° by default). 180° (Off) keeps every edge smooth. The view updates when you let go of the slider. It is remembered, and it is not saved in the project.\n\
-- View > Wireframe (Shift+W or the wireframe icon in the view strip) overlays polygon edges atop the shaded surface, with adjustable line opacity.\n\
-- View > Shading > Floor grid draws a grid on the floor under the model. It stays at the bottom of the visible pieces and its spacing follows the model's size.\n\
+- Flat shading shows every polygon as a flat facet. Backface culling hides polygons that face away from the camera.\n\
+- Hard edge angle sets how sharp a corner must be before the faces there shade flat (40° by default). 180° (Off) keeps every edge smooth. The view updates when you let go of the slider. It is remembered, and it is not saved in the project.\n\
+- Wireframe (also Shift+W or the wireframe icon in the view strip) overlays polygon edges atop the shaded surface, with adjustable line opacity.\n\
+- Floor grid draws a grid on the floor under the model. It stays at the bottom of the visible pieces and its spacing follows the model's size.\n\
 - View > Background (also under Settings) switches between a soft gradient and one flat color. Colors… sets the center and the edge, or the single flat color. Reset to default puts the original gradient back. The command palette can open the colors, switch the style or reset it. The choice is remembered.",
     },
     Topic {

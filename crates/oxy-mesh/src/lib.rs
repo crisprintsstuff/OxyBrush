@@ -40,6 +40,7 @@ use adjacency::Csr;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 static NEXT_TOPOLOGY_VERSION: AtomicU64 = AtomicU64::new(1);
@@ -239,10 +240,12 @@ pub struct Mesh {
     face_version: u64,
     /// Index of each vertex / triangle in the `MeshData` it was built from
     /// (construction reorders both for locality).
-    source_vertex: Vec<u32>,
-    source_triangle: Vec<u32>,
-    vertex_triangles: Csr,
-    vertex_chunk: Vec<u32>,
+    source_vertex: Arc<Vec<u32>>,
+    source_triangle: Arc<Vec<u32>>,
+    // These topology tables are rebuilt with the mesh. Editable duplicates
+    // share them while keeping their positions, attributes and bounds independent.
+    vertex_triangles: Arc<Csr>,
+    vertex_chunk: Arc<Vec<u32>>,
     dirty: Vec<bool>,
     /// Chunks whose bounds were only grown during a stroke (still correct,
     /// possibly loose); `tighten_bounds` recomputes them exactly.
@@ -282,8 +285,16 @@ impl Mesh {
     /// isn't exactly the valid triangles, each once, is ignored (the usual
     /// spatial order is used).
     pub fn from_data_in_order(data: MeshData, order: Option<&[u32]>) -> Self {
-        let MeshData { positions, triangles, mask, groups, hidden, color, uv } = data;
-        let uv = (uv.len() == triangles.len()).then_some(uv);
+        let MeshData {
+            positions,
+            triangles: input_triangles,
+            mask,
+            groups: input_groups,
+            hidden: input_hidden,
+            color,
+            uv,
+        } = data;
+        let uv = (uv.len() == input_triangles.len()).then_some(uv);
         let mask = (mask.len() == positions.len()).then_some(mask);
         // Valid triangles (no repeated or out-of-range corners), keyed by the
         // Morton code of their centroid for a spatial sort. Sorting packed
@@ -294,7 +305,7 @@ impl Mesh {
         };
         let bounds = Aabb::from_points(positions.iter().copied());
         let extent = bounds.extent().max(Vec3::splat(1e-12));
-        let mut keyed: Vec<u64> = triangles
+        let mut keyed: Vec<u64> = input_triangles
             .par_iter()
             .enumerate()
             .filter(|(_, t)| valid(t))
@@ -310,20 +321,25 @@ impl Mesh {
         // The given order, when it holds exactly the same triangles.
         let source_triangle: Vec<u32> = match order {
             Some(o) if o.len() == spatial.len() => {
-                let mut seen = vec![false; triangles.len()];
+                let mut seen = vec![false; input_triangles.len()];
                 let fits = o.iter().all(|&i| {
                     let i = i as usize;
-                    i < triangles.len() && valid(&triangles[i]) && !std::mem::replace(&mut seen[i], true)
+                    i < input_triangles.len() && valid(&input_triangles[i]) && !std::mem::replace(&mut seen[i], true)
                 });
                 if fits { o.to_vec() } else { spatial }
             }
             _ => spatial,
         };
-        let mut triangles: Vec<[u32; 3]> = source_triangle.par_iter().map(|&i| triangles[i as usize]).collect();
+        let mut triangles: Vec<[u32; 3]> = source_triangle.par_iter().map(|&i| input_triangles[i as usize]).collect();
+        // Release each input as soon as its reordered copy is ready. Keeping
+        // both through adjacency and normal construction costs several full arrays.
+        drop(input_triangles);
         let groups: Vec<u32> =
-            source_triangle.par_iter().map(|&i| groups.get(i as usize).copied().unwrap_or(0)).collect();
+            source_triangle.par_iter().map(|&i| input_groups.get(i as usize).copied().unwrap_or(0)).collect();
+        drop(input_groups);
         let hidden: Vec<bool> =
-            source_triangle.par_iter().map(|&i| hidden.get(i as usize).copied().unwrap_or(false)).collect();
+            source_triangle.par_iter().map(|&i| input_hidden.get(i as usize).copied().unwrap_or(false)).collect();
+        drop(input_hidden);
         let uv: Vec<[Vec2; 3]> =
             uv.map_or(Vec::new(), |uv| source_triangle.par_iter().map(|&i| uv[i as usize]).collect());
 
@@ -359,6 +375,11 @@ impl Mesh {
             });
         }
 
+        drop(positions);
+        drop(mask);
+        drop(color);
+        drop(remap);
+
         let vcount = new_positions.len();
         let mut vertex_chunk = vec![0u32; vcount];
         for (ci, c) in chunks.iter().enumerate() {
@@ -368,7 +389,7 @@ impl Mesh {
         let vertex_triangles = Csr::vertex_triangles(vcount, &triangles);
 
         let mut mesh = Mesh {
-            normals: vec![Vec3::Z; vcount],
+            normals: Vec::new(),
             positions: new_positions,
             mask: new_mask,
             color: new_color,
@@ -377,14 +398,14 @@ impl Mesh {
             uv,
             vertex_hidden: Vec::new(),
             face_version: 0,
-            source_vertex,
-            source_triangle,
+            source_vertex: Arc::new(source_vertex),
+            source_triangle: Arc::new(source_triangle),
             dirty: vec![true; chunks.len()],
             loose_bounds: vec![false; chunks.len()],
             chunks,
             triangles,
-            vertex_triangles,
-            vertex_chunk,
+            vertex_triangles: Arc::new(vertex_triangles),
+            vertex_chunk: Arc::new(vertex_chunk),
             topology_version: NEXT_TOPOLOGY_VERSION.fetch_add(1, Ordering::Relaxed),
             vert_stamp: Stamps::new(vcount),
             stamp: 0,
@@ -2121,8 +2142,8 @@ fn collect_unique<I: IntoIterator<Item = u32>>(
 }
 
 impl Mesh {
-    /// Bytes held by each part of the mesh (allocated capacity), for
-    /// measuring memory use. Largest first.
+    /// Capacity referenced by each part of the mesh, largest first.
+    /// Shared topology is counted once per mesh in this breakdown.
     pub fn memory_breakdown(&self) -> Vec<(&'static str, usize)> {
         fn v<T>(x: &Vec<T>) -> usize {
             x.capacity() * std::mem::size_of::<T>()
@@ -2843,6 +2864,29 @@ mod tests {
         // Verify the front vertices were extruded outward along normals
         let max_y = solid.positions.iter().map(|p| p.y).fold(0.0_f32, f32::max);
         assert!(max_y > 1.04, "top vertex should be extruded outward: {max_y}");
+    }
+
+    #[test]
+    fn editable_clones_share_topology_tables_but_keep_local_edits() {
+        let original = primitives::icosphere(1, 1.0);
+        let mut copy = original.clone();
+
+        assert!(Arc::ptr_eq(&original.source_vertex, &copy.source_vertex));
+        assert!(Arc::ptr_eq(&original.source_triangle, &copy.source_triangle));
+        assert!(Arc::ptr_eq(&original.vertex_triangles, &copy.vertex_triangles));
+        assert!(Arc::ptr_eq(&original.vertex_chunk, &copy.vertex_chunk));
+
+        copy.positions[0] += Vec3::X;
+        copy.mask[0] = 0.75;
+        copy.color[0] = Vec3::new(0.2, 0.4, 0.6);
+        copy.update_after_move(&[0]);
+        assert_ne!(original.positions[0], copy.positions[0]);
+        assert_eq!(original.mask[0], 0.0);
+        assert_eq!(original.color[0], WHITE);
+        assert_eq!(original.vertex_triangles(0), copy.vertex_triangles(0));
+
+        let rebuilt = Mesh::from_data(copy.to_data());
+        assert!(!Arc::ptr_eq(&copy.vertex_triangles, &rebuilt.vertex_triangles));
     }
 
     #[test]
