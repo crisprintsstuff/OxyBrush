@@ -4,6 +4,12 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [5.0.2] - 2026-12-09
+
+### Documentation
+
+- Add project support links to the README.
+
 ## [5.0.1] - 2026-12-06
 
 ### Added
