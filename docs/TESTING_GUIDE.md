@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-5.0.1-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-5.5.0-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -45,7 +45,7 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
 
-## Unreleased Stable smoke test
+## 5.5.0 smoke test
 
 1. **Brush presets.** With **Settings per brush** on, start a fresh session and load a Draw preset saved with Constant falloff and a Square alpha. Select Grab for the first time, then switch back to Draw. Grab should start with its own defaults, and Draw should retain the preset.
 2. **Retopology.** Orbit a cage partly covered by another visible piece. Pick an exposed edge or face fragment and verify the covered part cannot be picked.
