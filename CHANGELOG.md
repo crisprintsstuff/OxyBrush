@@ -4,6 +4,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [5.5.0] - 2026-12-09
+
 ### Added
 
 - **Decimate preview.** Set a triangle count or percentage reduction, compare the original and reduced mesh, then apply the preview in one Undo step. [RFC 0075](docs/rfcs/0075-dedicated-decimate.md)
