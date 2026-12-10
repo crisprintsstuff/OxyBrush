@@ -52,6 +52,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.0.2" date="2026-12-09" type="stable">
+      <description>
+        <p>The project README now links to ways to support OxyBrush.</p>
+      </description>
+      <url>https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.0.2</url>
+    </release>
     <release version="5.0.1" date="2026-12-06" type="stable">
       <description>
         <p>Limit Line and Curve cuts to their drawn endpoints and use alpha images for Surface Noise displacement.</p>
