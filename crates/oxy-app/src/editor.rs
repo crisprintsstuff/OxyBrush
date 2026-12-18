@@ -1626,6 +1626,7 @@ pub struct Editor {
     pub floor_grid: bool,
     /// Draw a remesh density preview grid on the active piece (#552).
     pub show_remesh_density: bool,
+    pub remesh_density_uses_oxyremesh: bool,
     /// Hide the circular brush outline while actively sculpting, keeping only the crosshair.
     pub hide_cursor_during_stroke: bool,
     /// Tab is held (retopology: Tab+drag extends a border edge).
@@ -1978,6 +1979,7 @@ impl Default for Editor {
             surface_cursor: false,
             floor_grid: true,
             show_remesh_density: false,
+            remesh_density_uses_oxyremesh: false,
             hide_cursor_during_stroke: true,
             tab_held: false,
             cursor_smooth: None,
