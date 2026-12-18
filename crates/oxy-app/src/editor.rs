@@ -1548,6 +1548,11 @@ pub struct Editor {
     pub shelf: crate::settings::ShelfPosition,
     pub panels: crate::settings::PanelSide,
     pub menu_docks: crate::menu_dock::MenuDocks,
+    pub(crate) custom_layout: crate::custom_layout::CustomLayout,
+    pub(crate) show_custom_menus: bool,
+    pub(crate) custom_menu_key_capture: Option<crate::custom_menus::ShortcutCapture>,
+    pub(crate) open_custom_menu: Option<crate::custom_menus::OpenMenu>,
+    pub(crate) apply_imported_inspector_width: bool,
     pub quick_bar: crate::settings::QuickBar,
     /// Brush order in the shelf (user-arranged); number keys follow it.
     pub brush_order: Vec<BrushKind>,
@@ -1936,6 +1941,11 @@ impl Default for Editor {
             shelf: Default::default(),
             panels: Default::default(),
             menu_docks: Default::default(),
+            custom_layout: Default::default(),
+            show_custom_menus: false,
+            custom_menu_key_capture: None,
+            open_custom_menu: None,
+            apply_imported_inspector_width: false,
             quick_bar: Default::default(),
             brush_order: BrushKind::ALL.to_vec(),
             favorite_brushes: Vec::new(),
@@ -2385,6 +2395,7 @@ impl Editor {
             shelf: self.shelf,
             panels: self.panels,
             menu_docks: self.menu_docks,
+            custom_layout: self.custom_layout.clone(),
             quick_bar: self.quick_bar,
             brush_order: self.brush_order.clone(),
             favorite_brushes: self.favorite_brushes.clone(),
@@ -2717,6 +2728,7 @@ impl Editor {
         self.shelf = s.shelf;
         self.panels = s.panels;
         self.menu_docks = s.menu_docks;
+        self.custom_layout = s.custom_layout.clone();
         self.quick_bar = s.quick_bar;
         self.brush_order = s.brush_order.clone();
         self.favorite_brushes = s.favorite_brushes.clone();

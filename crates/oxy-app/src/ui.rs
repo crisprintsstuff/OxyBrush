@@ -45,6 +45,8 @@ pub enum UiAction {
     ImportKeymap,
     /// Export the current keymap.
     ExportKeymap,
+    ImportLayout,
+    ExportLayout,
     /// Pick and run a Python script file.
     RunScript,
     InstallAddon,
@@ -890,6 +892,11 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
                             });
                         }
                         tips::menu(ui, "Plugins", plain::PLUGINS_MENU, |ui| crate::wasm_plugins::plugins_menu(ui, ed));
+                        ui.menu_button("Custom", |ui| {
+                            for node in crate::menu_model::custom_menu(ed) {
+                                draw_menu_node(ui, ed, node, &mut action);
+                            }
+                        });
                         tips::menu(ui, "Help", plain::HELP, |ui| help_menu(ui, ed));
                         if own_bar {
                             // The project name over empty bar that moves the window,
@@ -911,6 +918,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
 
     apply_arrangement(ui.ctx(), ed);
     tab_bar(ui, ed, &mut action);
+    crate::custom_menus::toolbar(ui, ed, &mut action);
     toolbar(ui, ed);
     status_bar(ui, ed);
 
@@ -990,16 +998,19 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
                 m.inspector_width
             };
             let default_w = preferred.min(max_w);
-            let panel_r = inspector_panel.resizable(true).min_size(180.0).max_size(max_w).default_size(default_w).show(
-                ui,
-                |ui| {
-                    // Fill the panel's width whatever is open: a scroll area that
-                    // shrinks to its content made the panel grow and shrink as
-                    // sections opened and closed (#80). Dragging its edge still
-                    // resizes it; the width is remembered in settings.
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| inspector(ui, ed, busy));
-                },
-            );
+            let inspector_panel = if std::mem::take(&mut ed.apply_imported_inspector_width) {
+                // Replace the previously remembered egui size for this arrangement.
+                inspector_panel.exact_size(default_w)
+            } else {
+                inspector_panel.resizable(true).min_size(180.0).max_size(max_w).default_size(default_w)
+            };
+            let panel_r = inspector_panel.show(ui, |ui| {
+                // Fill the panel's width whatever is open: a scroll area that
+                // shrinks to its content made the panel grow and shrink as
+                // sections opened and closed (#80). Dragging its edge still
+                // resizes it; the width is remembered in settings.
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| inspector(ui, ed, busy));
+            });
             let w = panel_r.response.rect.width();
             let limited = opposite_tray && remembered > max_w && w >= max_w - 0.5;
             if !limited && (180.0..=500.0).contains(&w) && (w - remembered).abs() > 0.5 {
@@ -1099,6 +1110,8 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     crate::parts_ui::show_move_window(ui.ctx(), ed);
     crate::living_ui::save_back_confirm(ui.ctx(), ed);
     quick_menu(ui.ctx(), ed);
+    crate::custom_menus::window(ui.ctx(), ed);
+    crate::custom_menus::shortcut_popup(ui, ed, &mut action);
     brush_key_prompt(ui.ctx(), ed, canvas);
     pointer_slider(ui.ctx(), ed);
     if !ed.show_welcome && !viewing_shot {
@@ -1132,6 +1145,46 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
         action = Some(export);
     }
     (action, canvas)
+}
+
+pub(crate) fn draw_menu_node(
+    ui: &mut Ui,
+    ed: &mut Editor,
+    node: crate::menu_model::Node,
+    action: &mut Option<UiAction>,
+) {
+    use crate::menu_model::Node;
+    match node {
+        Node::Sub { label, enabled, items } => {
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.menu_button(label, |ui| {
+                    for item in items {
+                        draw_menu_node(ui, ed, item, action);
+                    }
+                });
+            });
+        }
+        Node::Item(item) => {
+            let label = match item.checked {
+                Some(true) => format!("✓ {}", item.label),
+                _ => item.label,
+            };
+            let response = if let Some(command) = item.shortcut {
+                tips::button_on_km(ui, &ed.keymap, item.enabled, &label, command)
+            } else {
+                ui.add_enabled(item.enabled, egui::Button::new(&label))
+            };
+            if response.clicked() {
+                if let Some(next) = crate::menu_model::activate(ed, ui.ctx(), item.id) {
+                    *action = Some(next);
+                }
+                ui.close();
+            }
+        }
+        Node::Separator => {
+            ui.separator();
+        }
+    }
 }
 
 fn screenshot_dialog(ctx: &egui::Context, ed: &mut Editor) -> Option<crate::snapshot::Options> {
@@ -8537,11 +8590,19 @@ fn history_rows<'a>(undo: &'a [String], redo: &'a [String]) -> Vec<HistoryRow<'a
 
 fn dialogs(ui: &mut Ui, ed: &mut Editor, action: &mut Option<UiAction>) {
     let ctx = ui.ctx().clone();
-    let shortcut_rows = if ed.show_shortcuts { ed.keymap.shortcut_rows() } else { Vec::new() };
+    let shortcut_rows = if ed.show_shortcuts {
+        let mut rows = ed.keymap.shortcut_rows();
+        crate::custom_menus::append_shortcut_rows(ed, &mut rows);
+        rows
+    } else {
+        Vec::new()
+    };
     let mut shortcuts_open = ed.show_shortcuts;
     egui::Window::new("Shortcuts").open(&mut shortcuts_open).resizable(false).show(&ctx, |ui| {
         egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
-            ui.label(RichText::new("Change any of these in Settings > Keymap.").weak().small());
+            ui.label(
+                RichText::new("Edit shortcuts in Settings > Keymap or Custom > Edit custom menus.").weak().small(),
+            );
             egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
                 for (k, v) in &shortcut_rows {
                     ui.label(RichText::new(k).monospace());
@@ -10320,6 +10381,21 @@ mod tests {
     }
 
     #[test]
+    fn imported_layout_replaces_the_live_inspector_width() {
+        let mut ed = Editor::for_tests();
+        let ctx = egui::Context::default();
+        widgets_labelled(&mut ed, &ctx, "Custom");
+        let initial = ed.inspector_width;
+        let mut profile = Editor::for_tests();
+        profile.inspector_width = 390.0;
+
+        let text = crate::custom_layout::export(&profile);
+        crate::custom_layout::import(&mut ed, &text).unwrap();
+        widgets_labelled(&mut ed, &ctx, "Custom");
+        assert!((ed.inspector_width - 390.0).abs() < 1.0, "width before import: {initial}");
+    }
+
+    #[test]
     fn selection_picker_and_brushes_stay_put_when_modifiers_change() {
         for shelf in [ShelfPosition::Left, ShelfPosition::Right, ShelfPosition::Bottom] {
             let mut ed = Editor::default();
@@ -10536,7 +10612,11 @@ mod tests {
         let ctx = egui::Context::default();
         let tile = widgets_labelled(&mut ed, &ctx, plain::MATERIAL_TILE)[0].center();
         click_at(&mut ed, &ctx, tile);
-        let custom = widgets_labelled(&mut ed, &ctx, "Custom")[0].center();
+        let custom = widgets_labelled(&mut ed, &ctx, "Custom")
+            .into_iter()
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("Custom material category below the menu bar")
+            .center();
         click_at(&mut ed, &ctx, custom);
         let swatch = widgets_labelled(&mut ed, &ctx, "Edit surface color")[0].center();
         let before = ed.view.lighting.surface;

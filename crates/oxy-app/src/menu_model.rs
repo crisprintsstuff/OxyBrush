@@ -18,6 +18,7 @@ use crate::settings::PanelSide;
 use crate::tips::Cmd;
 use crate::ui::UiAction;
 use oxy_render::{InactiveLook, MatcapPreset};
+use std::collections::HashMap;
 
 /// What an item does when chosen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,6 +78,10 @@ pub enum MenuId {
     TestingGuide,
     Changelog,
     About,
+    CustomizeMenus,
+    ImportLayout,
+    ExportLayout,
+    Unavailable,
 }
 
 /// One entry of a menu.
@@ -149,12 +154,22 @@ fn with_docking(menu: DockMenu, mut items: Vec<Node>) -> Vec<Node> {
 
 /// The menus, in menu bar order, as they are now.
 pub fn menus(ed: &Editor) -> Vec<Menu> {
+    let mut menus = built_in_menus(ed, true, true);
+    let custom = custom_items(ed, &menus);
+    menus.insert(menus.len() - 1, Menu { title: "Custom", items: custom });
+    menus
+}
+
+fn built_in_menus(ed: &Editor, include_piece_targets: bool, check_rebuild: bool) -> Vec<Menu> {
     let busy = ed.job.is_some();
     vec![
         Menu { title: "File", items: file_menu(ed) },
         Menu { title: "Edit", items: edit_menu(ed) },
         Menu { title: "Pieces", items: with_docking(DockMenu::Pieces, pieces_menu(ed, busy)) },
-        Menu { title: "Mesh", items: with_docking(DockMenu::Mesh, mesh_menu(ed, busy)) },
+        Menu {
+            title: "Mesh",
+            items: with_docking(DockMenu::Mesh, mesh_menu(ed, busy, include_piece_targets, check_rebuild)),
+        },
         Menu { title: "Tools", items: with_docking(DockMenu::Tools, tools_menu(ed, busy)) },
         Menu { title: "Groups", items: with_docking(DockMenu::Groups, groups_menu()) },
         Menu { title: "Mask", items: with_docking(DockMenu::Mask, mask_menu(ed)) },
@@ -162,6 +177,114 @@ pub fn menus(ed: &Editor) -> Vec<Menu> {
         Menu { title: "Plugins", items: plugins_menu(ed, busy) },
         Menu { title: "Help", items: help_menu(ed) },
     ]
+}
+
+pub(crate) fn custom_menu(ed: &Editor) -> Vec<Node> {
+    custom_items(ed, &built_in_menus(ed, false, true))
+}
+
+fn command_catalog(menus: &[Menu]) -> HashMap<&'static str, (&Item, bool)> {
+    fn collect<'a>(nodes: &'a [Node], enabled: bool, catalog: &mut HashMap<&'static str, (&'a Item, bool)>) {
+        for node in nodes {
+            match node {
+                Node::Item(item) if let MenuId::Cmd(cmd) = item.id => {
+                    catalog.entry(cmd.stable_id()).or_insert((item, enabled));
+                }
+                Node::Sub { items, enabled: allow, .. } => collect(items, enabled && *allow, catalog),
+                _ => {}
+            }
+        }
+    }
+
+    let mut catalog = HashMap::new();
+    for menu in menus {
+        collect(&menu.items, true, &mut catalog);
+    }
+    catalog
+}
+
+fn resolve_command(id: &str, catalog: &HashMap<&'static str, (&Item, bool)>) -> Item {
+    if let Some(&(original, parent_enabled)) = catalog.get(id) {
+        let mut resolved = original.clone();
+        resolved.enabled &= parent_enabled;
+        return resolved;
+    }
+    let label = Cmd::from_stable_id(id).map_or(id, |cmd| cmd.label()).to_owned();
+    Item { id: MenuId::Unavailable, label, enabled: false, checked: None, shortcut: None }
+}
+
+pub(crate) fn toolbar_items(ed: &Editor) -> Vec<Item> {
+    if ed.custom_layout.toolbar().is_empty() {
+        return Vec::new();
+    }
+    let pins = ed.custom_layout.toolbar();
+    // A mesh's first quad count may construct the topology cache. Only do
+    // that work in the toolbar when the corresponding command is pinned.
+    let check_rebuild = pins.iter().any(|id| id == Cmd::RebuildLowerLevel.stable_id());
+    let menus = built_in_menus(ed, false, check_rebuild);
+    let catalog = command_catalog(&menus);
+    pins.iter().map(|id| resolve_command(id, &catalog)).collect()
+}
+
+fn resolve_custom(entry: &crate::custom_menus::Entry, catalog: &HashMap<&'static str, (&Item, bool)>) -> Node {
+    use crate::custom_menus::Entry;
+    match entry {
+        Entry::Menu { name, items, shortcut } => {
+            let name = Entry::menu_name(name);
+            let label = shortcut
+                .as_deref()
+                .and_then(crate::keymap::Chord::parse)
+                .map_or_else(|| name.to_owned(), |key| format!("{name}    {}", key.label()));
+            Node::Sub {
+                label,
+                enabled: !items.is_empty(),
+                items: items.iter().map(|item| resolve_custom(item, catalog)).collect(),
+            }
+        }
+        Entry::Command(id) => Node::Item(resolve_command(id, catalog)),
+    }
+}
+
+pub(crate) fn custom_commands(ed: &Editor, entries: &[crate::custom_menus::Entry]) -> Vec<Node> {
+    let menus = built_in_menus(ed, false, true);
+    let catalog = command_catalog(&menus);
+    entries.iter().map(|entry| resolve_custom(entry, &catalog)).collect()
+}
+
+fn custom_items(ed: &Editor, menus: &[Menu]) -> Vec<Node> {
+    let mut result = vec![
+        item(MenuId::CustomizeMenus, "Edit custom menus…"),
+        item(MenuId::ImportLayout, "Import layout…"),
+        item(MenuId::ExportLayout, "Export layout…"),
+    ];
+    let entries = ed.custom_layout.custom_menus();
+    if !entries.is_empty() {
+        let catalog = command_catalog(menus);
+        result.push(Node::Separator);
+        result.extend(entries.iter().map(|entry| resolve_custom(entry, &catalog)));
+    }
+    result
+}
+
+/// Use the first menu location in display order when a command appears twice.
+pub(crate) fn command_paths(ed: &Editor) -> HashMap<Cmd, String> {
+    fn collect(nodes: &[Node], parent: &str, paths: &mut HashMap<Cmd, String>) {
+        for node in nodes {
+            match node {
+                Node::Sub { label, items, .. } => collect(items, &format!("{parent} › {label}"), paths),
+                Node::Item(Item { id: MenuId::Cmd(id), label, .. }) => {
+                    paths.entry(*id).or_insert_with(|| format!("{parent} › {label}"));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut paths = HashMap::new();
+    for menu in built_in_menus(ed, false, false) {
+        collect(&menu.items, menu.title, &mut paths);
+    }
+    paths
 }
 
 fn file_menu(ed: &Editor) -> Vec<Node> {
@@ -318,7 +441,7 @@ fn pieces_menu(ed: &Editor, busy: bool) -> Vec<Node> {
     v
 }
 
-fn mesh_menu(ed: &Editor, busy: bool) -> Vec<Node> {
+fn mesh_menu(ed: &Editor, busy: bool, include_piece_targets: bool, check_rebuild: bool) -> Vec<Node> {
     use oxy_mesh::multires::Scheme;
     let levels = ed.multires_level();
     let mut v = vec![
@@ -328,7 +451,7 @@ fn mesh_menu(ed: &Editor, busy: bool) -> Vec<Node> {
         cmd_on(Cmd::DeleteHigher, "Delete higher levels", levels.is_some_and(|(a, c)| a + 1 < c)),
         cmd_on(Cmd::DeleteLower, "Delete lower levels", levels.is_some_and(|(a, _)| a > 0)),
         cmd_on(Cmd::KeepLevel, "Keep this level only", levels.is_some()),
-        cmd_on(Cmd::RebuildLowerLevel, "Rebuild lower level", ed.can_rebuild_lower_level()),
+        cmd_on(Cmd::RebuildLowerLevel, "Rebuild lower level", check_rebuild && ed.can_rebuild_lower_level()),
         Node::Separator,
         cmd(Cmd::SubdivideMasked, "Subdivide masked"),
         cmd(Cmd::SubdivideOnce, "Subdivide (single mesh)"),
@@ -351,40 +474,42 @@ fn mesh_menu(ed: &Editor, busy: bool) -> Vec<Node> {
         cmd_on(Cmd::LiveBoolean, "Live Boolean…", !busy),
         cmd_on(Cmd::ProjectDetail, "Project detail", !busy),
     ]);
-    let active = ed.scene.try_active().map(|p| p.id);
-    let project_onto: Vec<Node> = ed
-        .scene
-        .pieces
-        .iter()
-        .filter(|p| Some(p.id) != active)
-        .map(|p| item(MenuId::ProjectOnto(p.id), p.name.clone()))
-        .collect();
-    v.push(Node::Sub {
-        label: "Project onto…".into(),
-        enabled: active.is_some() && !busy && !project_onto.is_empty(),
-        items: project_onto,
-    });
-    v.push(with(check(MenuId::ProjectDetailColor, "Transfer vertex color", ed.project_detail_color), |i| {
-        i.enabled = !busy;
-    }));
-    let others: Vec<Node> = ed
-        .scene
-        .pieces
-        .iter()
-        .filter(|p| Some(p.id) != active)
-        .map(|p| {
-            use oxy_topo::BooleanOp as B;
-            sub(
-                format!("With {}", p.name),
-                vec![
-                    item(MenuId::Boolean(p.id, B::Difference), "Subtract it"),
-                    item(MenuId::Boolean(p.id, B::Union), "Add it (union)"),
-                    item(MenuId::Boolean(p.id, B::Intersection), "Keep only the overlap"),
-                ],
-            )
-        })
-        .collect();
-    v.push(Node::Sub { label: "Boolean".into(), enabled: active.is_some() && !others.is_empty(), items: others });
+    if include_piece_targets {
+        let active = ed.scene.try_active().map(|p| p.id);
+        let project_onto: Vec<Node> = ed
+            .scene
+            .pieces
+            .iter()
+            .filter(|p| Some(p.id) != active)
+            .map(|p| item(MenuId::ProjectOnto(p.id), p.name.clone()))
+            .collect();
+        v.push(Node::Sub {
+            label: "Project onto…".into(),
+            enabled: active.is_some() && !busy && !project_onto.is_empty(),
+            items: project_onto,
+        });
+        v.push(with(check(MenuId::ProjectDetailColor, "Transfer vertex color", ed.project_detail_color), |i| {
+            i.enabled = !busy;
+        }));
+        let others: Vec<Node> = ed
+            .scene
+            .pieces
+            .iter()
+            .filter(|p| Some(p.id) != active)
+            .map(|p| {
+                use oxy_topo::BooleanOp as B;
+                sub(
+                    format!("With {}", p.name),
+                    vec![
+                        item(MenuId::Boolean(p.id, B::Difference), "Subtract it"),
+                        item(MenuId::Boolean(p.id, B::Union), "Add it (union)"),
+                        item(MenuId::Boolean(p.id, B::Intersection), "Keep only the overlap"),
+                    ],
+                )
+            })
+            .collect();
+        v.push(Node::Sub { label: "Boolean".into(), enabled: active.is_some() && !others.is_empty(), items: others });
+    }
     v.extend([
         cmd(Cmd::PrintTools, "3D print…"),
         cmd(Cmd::Diagnostics, "Topology diagnostics…"),
@@ -699,6 +824,10 @@ pub fn activate(ed: &mut Editor, ctx: &egui::Context, id: MenuId) -> Option<UiAc
         MenuId::TestingGuide => open(format!("{REPO_URL}/blob/main/docs/TESTING_GUIDE.md")),
         MenuId::Changelog => open(format!("{REPO_URL}/blob/main/CHANGELOG.md")),
         MenuId::About => ed.show_about = true,
+        MenuId::CustomizeMenus => ed.show_custom_menus = true,
+        MenuId::ImportLayout => return Some(UiAction::ImportLayout),
+        MenuId::ExportLayout => return Some(UiAction::ExportLayout),
+        MenuId::Unavailable => {}
     }
     None
 }
@@ -726,6 +855,26 @@ mod tests {
     }
 
     #[test]
+    fn custom_menu_and_pins_share_builtin_command_state_and_dispatch() {
+        let mut ed = Editor::for_tests();
+        ed.custom_layout.read_menus(
+            r#"[{"Menu":{"name":"Modeling","items":[{"Command":"Undo"},{"Command":"Decimate"},{"Command":"FutureCommand"}]}}]"#,
+        ).unwrap();
+        ed.custom_layout.place_toolbar_command("Undo", 0);
+        ed.custom_layout.place_toolbar_command("Decimate", 1);
+        let mut custom = Vec::new();
+        all_items(&custom_menu(&ed), &mut custom);
+        let pins = toolbar_items(&ed);
+        assert_eq!(custom[3..5], pins);
+        assert!(!pins[0].enabled);
+        assert!(pins[1].enabled);
+        assert_eq!(custom[5].id, MenuId::Unavailable);
+        assert!(!custom[5].enabled);
+        activate(&mut ed, &egui::Context::default(), pins[1].id);
+        assert!(ed.decimate_draft.is_some());
+    }
+
+    #[test]
     fn every_command_in_the_menus_has_a_palette_action() {
         let mut ed = Editor::default();
         for i in items(&ed) {
@@ -740,20 +889,32 @@ mod tests {
         }
         // The menus are the in-window ones, in order.
         let titles: Vec<&str> = menus(&ed).iter().map(|m| m.title).collect();
-        assert_eq!(titles, ["File", "Edit", "Pieces", "Mesh", "Tools", "Groups", "Mask", "View", "Plugins", "Help"]);
+        assert_eq!(
+            titles,
+            ["File", "Edit", "Pieces", "Mesh", "Tools", "Groups", "Mask", "View", "Plugins", "Custom", "Help"]
+        );
         ed.view.wireframe = false;
     }
 
     #[test]
     #[ignore = "timing, run by hand with --ignored --nocapture"]
     fn building_the_menus_is_cheap() {
-        let ed = Editor::default();
+        let mut ed = Editor::default();
         let t = std::time::Instant::now();
         let n = 200;
         for _ in 0..n {
             std::hint::black_box(menus(&ed));
         }
         println!("menus(): {:?} each, {} items", t.elapsed() / n, items(&ed).len());
+
+        for cmd in [Cmd::Undo, Cmd::Redo, Cmd::Ortho, Cmd::Decimate, Cmd::LiveBoolean, Cmd::OxyRemesh] {
+            ed.custom_layout.place_toolbar_command(cmd.stable_id(), usize::MAX);
+        }
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(toolbar_items(&ed));
+        }
+        println!("toolbar_items(): {:?} each, six pins", t.elapsed() / n);
     }
 
     #[test]
