@@ -10,6 +10,8 @@ mod bridge;
 mod brush_looks;
 mod cloth_ui;
 mod color_filter_ui;
+mod custom_layout;
+mod custom_menus;
 mod decimate_ui;
 mod deform_ui;
 mod document;

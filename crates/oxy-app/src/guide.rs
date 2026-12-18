@@ -39,6 +39,14 @@ Prefer starting strokes beside the model? Turn on Settings > Strokes can start o
 Every shortcut and the mouse buttons can be changed in Settings > Keymap, including switching between the Default and Single-key tools shortcut schemes. The Right-drag orbit preset orbits with the right button; the MMB orbit preset uses the middle button to orbit, Ctrl+middle to zoom and Shift+middle to pan.",
     },
     Topic {
+        title: "Custom menus and layout profiles",
+        keywords: "custom toolbar pin submenu shortcut hotkey dock oxlayout import export",
+        body: "Open Custom > Edit custom menus… to create a menu or a submenu. Expand Menu contents and search Add command… to fill it.\n\n\
+- Use Set shortcut… to open the menu at the pointer. Choose a key that is free in your command and brush shortcuts.\n\
+- Expand Toolbar to pin commands below the project tabs. Use the arrows to reorder them or drag a command between a menu and the toolbar.\n\
+- Export layout… saves the current desktop arrangement, custom menus, shortcuts and pins to an .oxlayout file. Import layout… switches to a saved profile. Beta version 2 and 3 profiles bring over menus and their keys. Version 3 also brings over pins.",
+    },
+    Topic {
         title: "Sculpting basics",
         keywords: "start first stroke clay brush size strength radius orbit pivot rotate around gravity sag drape droop hang",
         body: "Drag on the model to sculpt with the current brush. Raise adds material and Carve removes it; hold Alt to flip for one stroke.\n\n\

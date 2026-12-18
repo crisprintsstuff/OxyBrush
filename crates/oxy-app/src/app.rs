@@ -143,6 +143,8 @@ enum DialogReply {
     ExportBrush { preset: oxy_sculpt::BrushPreset, path: Option<PathBuf> },
     ImportKeymap(Option<PathBuf>),
     ExportKeymap(Option<PathBuf>),
+    ImportLayout(Option<PathBuf>),
+    ExportLayout { path: Option<PathBuf>, text: String },
     Export(Option<PathBuf>),
     ExportMorph { doc_id: u64, path: Option<PathBuf> },
     ExportScreenshot { format: crate::snapshot::Format, source: crate::snapshot::Source, path: Option<PathBuf> },
@@ -1635,6 +1637,24 @@ impl App {
                     self.spawn_dialog(dialog.save_file(), move |path| DialogReply::ExportBrush { preset, path });
                 }
             }
+            UiAction::ImportLayout | UiAction::ExportLayout => {
+                if self.dialog_active {
+                    return;
+                }
+                let mut dialog =
+                    rfd::AsyncFileDialog::new().add_filter("OxyBrush layout", &[crate::custom_layout::EXTENSION]);
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                if action == UiAction::ImportLayout {
+                    self.spawn_dialog(dialog.pick_file(), DialogReply::ImportLayout);
+                } else {
+                    let text = crate::custom_layout::export(ed);
+                    self.spawn_dialog(dialog.set_file_name("oxybrush.oxlayout").save_file(), move |path| {
+                        DialogReply::ExportLayout { path, text }
+                    });
+                }
+            }
             UiAction::ImportKeymap => {
                 if self.dialog_active {
                     return;
@@ -1832,6 +1852,33 @@ impl App {
                         Err(e) => format!("Could not export: {e}"),
                     };
                 }
+                DialogReply::ImportLayout(Some(path)) => {
+                    self.editor.status = match crate::custom_layout::read_file(&path) {
+                        Ok(text) => match crate::custom_layout::import(&mut self.editor, &text) {
+                            Ok(()) => format!("Imported layout from {}", path.display()),
+                            Err(e) => format!("Could not import layout: {e}"),
+                        },
+                        Err(e) => format!("Could not read layout: {e}"),
+                    };
+                }
+                DialogReply::ExportLayout { path: Some(path), text } => {
+                    let path = if path.extension().is_none() {
+                        path.with_extension(crate::custom_layout::EXTENSION)
+                    } else {
+                        path
+                    };
+                    self.editor.status = if !path
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case(crate::custom_layout::EXTENSION))
+                    {
+                        "Use the .oxlayout extension for layout files".into()
+                    } else {
+                        match oxy_io::write_atomic(&path, text.as_bytes()) {
+                            Ok(()) => format!("Exported layout to {}", path.display()),
+                            Err(e) => format!("Could not export layout: {e}"),
+                        }
+                    };
+                }
                 DialogReply::ImportKeymap(Some(p)) => {
                     self.editor.status = match std::fs::read_to_string(&p) {
                         Ok(text) => match keymap::Keymap::import_text(&text) {
@@ -1907,6 +1954,25 @@ impl App {
 
     fn handle_key(&mut self, event: &KeyEvent) -> Option<UiAction> {
         let key = key_id(event);
+        if self.editor.custom_menu_key_capture.is_some() {
+            if event.state == ElementState::Pressed
+                && !event.repeat
+                && let Some(key) = key
+            {
+                let chord = self.chord(key);
+                if key == KeyId::Escape && !chord.ctrl && !chord.shift && !chord.alt {
+                    self.editor.custom_menu_key_capture = None;
+                } else if let Some(capture) = &mut self.editor.custom_menu_key_capture {
+                    capture.pressed = Some(chord);
+                }
+            }
+            return None;
+        }
+        if self.editor.open_custom_menu.is_some() && key == Some(KeyId::Escape) && event.state == ElementState::Pressed
+        {
+            self.editor.open_custom_menu = None;
+            return None;
+        }
         if self.editor.keymap_capture.is_some() {
             if event.state == ElementState::Pressed && !event.repeat {
                 self.capture_key(key);
@@ -1961,7 +2027,12 @@ impl App {
             self.editor.pick_brush_from_key(brush);
             return None;
         }
-        let cmd = self.editor.keymap.command_for(chord)?;
+        let Some(cmd) = self.editor.keymap.command_for(chord) else {
+            if !event.repeat {
+                crate::custom_menus::open_shortcut(&mut self.editor, chord, &self.egui_ctx);
+            }
+            return None;
+        };
         if cmd == CommandId::QuickMenu || (cmd == CommandId::BrushFinder && self.editor.palette.is_some()) {
             return None;
         }
@@ -2241,6 +2312,8 @@ impl ApplicationHandler for App {
             && key.physical_key == PhysicalKey::Code(KeyCode::Tab)
             && !self.egui_ctx.text_edit_focused()
             && self.editor.keymap_capture.is_none()
+            && self.editor.custom_menu_key_capture.is_none()
+            && self.editor.open_custom_menu.is_none()
             && self.editor.screenshot_options.is_none()
         {
             if let Some(id) = self.egui_ctx.memory(|m| m.focused()) {
@@ -2546,6 +2619,8 @@ impl ApplicationHandler for App {
             // slider so the key the user pressed is the one that gets bound.
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let capture_or_quick = self.editor.keymap_capture.is_some()
+                    || self.editor.custom_menu_key_capture.is_some()
+                    || (self.editor.open_custom_menu.is_some() && key_id(event) == Some(KeyId::Escape))
                     || (event.state == ElementState::Released && self.editor.quick_menu.is_some_and(|q| q.held));
                 if self.editor.screenshot_options.is_none()
                     && (capture_or_quick || !self.egui_ctx.egui_wants_keyboard_input())

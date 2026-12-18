@@ -82,7 +82,8 @@ impl Units {
 }
 
 /// How the interface is laid out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UiLayout {
     /// Mouse and keyboard: brush list with names, tooltips.
     #[default]
@@ -138,7 +139,8 @@ impl UiLayout {
 }
 
 /// Where the brush shelf (with the brush/alpha/material previews) sits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ShelfPosition {
     #[default]
     Left,
@@ -147,7 +149,8 @@ pub enum ShelfPosition {
 }
 
 /// Which side the settings panel and the view strip are on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PanelSide {
     #[default]
     Right,
@@ -155,7 +158,8 @@ pub enum PanelSide {
 }
 
 /// Where the brush size / strength / Raise-Carve controls are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum QuickBar {
     /// Floating, centered at the top of the viewport.
     #[default]
@@ -360,6 +364,7 @@ pub fn parse_brush_subset(v: &str) -> Vec<BrushKind> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub layout: UiLayout,
+    pub(crate) custom_layout: crate::custom_layout::CustomLayout,
     pub ui_scale: f32,
     pub high_contrast: bool,
     /// Show the welcome window every time OxyBrush starts (it always shows
@@ -1178,6 +1183,7 @@ impl Default for Settings {
             shelf: ShelfPosition::Left,
             panels: PanelSide::Right,
             menu_docks: Default::default(),
+            custom_layout: Default::default(),
             quick_bar: QuickBar::ViewportTop,
             brush_order: BrushKind::ALL.to_vec(),
             favorite_brushes: Vec::new(),
@@ -1479,7 +1485,12 @@ impl Settings {
             + &self.window.map_or(String::new(), WindowGeometry::to_line)
             + &format!("brush_names = {}\n", self.show_brush_names)
             + &format!("narrow_shelf = {}\n", self.narrow_shelf)
-            + &format!("settings_panel = {}\n", self.settings_panel)
+            + &format!(
+                "settings_panel = {}\ncustom_menus = {}\ncustom_toolbar = {}\n",
+                self.settings_panel,
+                self.custom_layout.menu_text(),
+                self.custom_layout.toolbar_text(),
+            )
             + &PanelSide::ALL
                 .iter()
                 .map(|side| {
@@ -1601,6 +1612,12 @@ impl Settings {
                 "shelf" => s.shelf = ShelfPosition::from_key(v).unwrap_or(s.shelf),
                 "panels" => s.panels = PanelSide::from_key(v).unwrap_or(s.panels),
                 "quick_bar" => s.quick_bar = QuickBar::from_key(v).unwrap_or(s.quick_bar),
+                "custom_menus" => {
+                    let _ = s.custom_layout.read_menus(v);
+                }
+                "custom_toolbar" => {
+                    let _ = s.custom_layout.read_toolbar(v);
+                }
                 "brush_order" => s.brush_order = parse_brush_order(v),
                 "favorite_brushes" => s.favorite_brushes = parse_brush_subset(v),
                 "favorite_preset" => {
@@ -2142,6 +2159,7 @@ mod tests {
     fn roundtrip_and_tolerant_parsing() {
         let s = Settings {
             layout: UiLayout::Touch,
+            custom_layout: Default::default(),
             ui_scale: 1.5,
             high_contrast: true,
             welcome_at_startup: true,

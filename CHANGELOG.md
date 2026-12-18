@@ -6,6 +6,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Custom menus.** Build nested command menus, assign keys to open them at the pointer, pin commands to the toolbar, and save or load `.oxlayout` profiles. [RFC 0089](docs/rfcs/0089-custom-menus.md)
+
 - **Live Boolean.** Edit and sculpt operands in an ordered Boolean stack, save the setup in the project, and bake a separate mesh at up to 512 cells. [RFC 0086](docs/rfcs/0086-live-boolean-preview.md)
 
 - **Vertex-color image stamps.** Load a color image in Paint's Stroke settings and stamp it on a piece without UVs. [#711](https://github.com/crisprintsstuff/OxyBrush/issues/711)

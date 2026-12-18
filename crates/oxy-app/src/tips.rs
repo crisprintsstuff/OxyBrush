@@ -22,7 +22,7 @@ use oxy_sculpt::{BrushKind, Falloff};
 /// shortcut label (empty when there is none).
 macro_rules! commands {
     ($($variant:ident => $label:literal, $shortcut:literal, $what:literal);+ $(;)?) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub enum Cmd {
             $($variant,)+
         }
@@ -31,6 +31,20 @@ macro_rules! commands {
             /// Every registered command. The tooltip test walks this list.
             #[cfg_attr(not(test), allow(dead_code))]
             pub const ALL: &'static [Cmd] = &[$(Cmd::$variant,)+];
+
+            /// Persistent identifier used by custom menus.
+            pub fn stable_id(self) -> &'static str {
+                match self {
+                    $(Cmd::$variant => stringify!($variant),)+
+                }
+            }
+
+            pub fn from_stable_id(id: &str) -> Option<Self> {
+                match id {
+                    $(stringify!($variant) => Some(Cmd::$variant),)+
+                    _ => None,
+                }
+            }
 
             /// Name shown in the command palette.
             pub fn label(self) -> &'static str {
