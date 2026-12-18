@@ -317,6 +317,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
         cmd(ed, Cmd::ClearColor, "paint vertex color remove", |e| {
             e.edit_color("Clear color", oxy_mesh::Mesh::clear_color)
         }),
+        cmd(ed, Cmd::RadialSymmetry, "rotation repeat copies axis", |e| e.show_symmetry = true),
         cmd(ed, Cmd::SymX, "mirror", |e| e.symmetry.x = !e.symmetry.x),
         cmd(ed, Cmd::SymY, "mirror", |e| e.symmetry.y = !e.symmetry.y),
         cmd(ed, Cmd::SymZ, "mirror", |e| e.symmetry.z = !e.symmetry.z),
@@ -998,6 +999,15 @@ mod tests {
         assert_eq!(ranked(brushes.clone(), "cs")[0].label, "Clay Strips");
         assert_eq!(ranked(brushes.clone(), "sm")[0].label, "Smooth");
         assert_eq!(ranked(brushes, "")[0].label, ed.brush_order[0].label());
+    }
+
+    #[test]
+    fn radial_symmetry_is_searchable() {
+        let mut ed = Editor::default();
+        let result = ranked(entries(&ed, PaletteMode::Everything), "radial symmetry").remove(0);
+        assert_eq!(result.cmd, Some(Cmd::RadialSymmetry));
+        assert!(run(&mut ed, result.act).is_none());
+        assert!(ed.show_symmetry);
     }
 
     #[test]
