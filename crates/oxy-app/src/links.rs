@@ -145,6 +145,7 @@ impl Editor {
         let piece = Piece {
             parent: src.parent,
             symmetry_center: src.symmetry_center,
+            symmetry: src.symmetry,
             material: source.material.clone(),
             link: Some(PieceLink { source: source_id, transform }),
             ..Piece::new(name.clone(), mesh)
@@ -309,7 +310,7 @@ mod tests {
         e.scene = Scene::new(Piece::new("Ear", Mesh::from_data(d)));
         e.scene.active_mut().symmetry_center = Some(Vec3::ZERO);
         e.canvas = [0.0, 0.0, 800.0, 600.0];
-        e.symmetry = oxy_sculpt::Symmetry::default();
+        *e.symmetry_mut_for_test() = oxy_sculpt::Symmetry::default();
         e
     }
 

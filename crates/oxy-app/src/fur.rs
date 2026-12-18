@@ -357,7 +357,6 @@ impl Editor {
             GroomAction::Smooth => BrushKind::Smooth,
             GroomAction::Pinch => BrushKind::Pinch,
         });
-        let center = self.symmetry_center();
         let Drag::FurComb(stroke) = &mut self.drag else { return };
         let previous = std::mem::replace(&mut stroke.last, hit);
         let Some(hit) = hit else { return };
@@ -373,9 +372,10 @@ impl Editor {
         };
         let doc = &mut self.documents[self.active_document];
         let Some(piece) = doc.scene.get_mut(stroke.piece) else { return };
+        let symmetry = piece.brush_symmetry();
+        let center = piece.symmetry_center.unwrap_or(Vec3::ZERO);
         let Some(coat) = piece.fur.as_mut() else { return };
-        let segments: Vec<_> = doc
-            .symmetry
+        let segments: Vec<_> = symmetry
             .transforms()
             .into_iter()
             .map(|matrix| CombSegment {

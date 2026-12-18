@@ -25,6 +25,7 @@ pub mod multires;
 pub mod scale_plates;
 pub mod screen_cut;
 pub mod surface_noise;
+pub mod symmetry;
 pub mod unsubdivide;
 
 pub mod polyedit;
