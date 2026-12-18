@@ -24,6 +24,7 @@ mod keymap;
 mod lighter;
 mod lights_ui;
 mod links;
+mod live_boolean_ui;
 mod living;
 mod living_ui;
 mod matcaps;

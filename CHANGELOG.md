@@ -6,6 +6,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Live Boolean.** Edit and sculpt operands in an ordered Boolean stack, save the setup in the project, and bake a separate mesh at up to 512 cells. [RFC 0086](docs/rfcs/0086-live-boolean-preview.md)
+
 - **Vertex-color image stamps.** Load a color image in Paint's Stroke settings and stamp it on a piece without UVs. [#711](https://github.com/crisprintsstuff/OxyBrush/issues/711)
 - **Headless PNG displacement.** Use `oxybrush-cli stamp` to place a PNG alpha on a mesh or project piece by ray, size, strength, and rotation. [#721](https://github.com/crisprintsstuff/OxyBrush/issues/721)
 

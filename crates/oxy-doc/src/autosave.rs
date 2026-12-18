@@ -273,7 +273,20 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
+        let mut scene = scene;
+        let mut cutter = scene.pieces[0].clone();
+        cutter.name = "Cutter".into();
+        scene.pieces.push(cutter);
+        scene.live_boolean = Some(crate::live_boolean::Setup {
+            base: Some(0),
+            resolution: 96,
+            tools: vec![crate::live_boolean::Tool {
+                piece: Some(1),
+                operation: crate::live_boolean::Operation::Difference,
+            }],
+        });
         a.start(scene.clone());
         let deadline = Instant::now() + Duration::from_secs(10);
         while a.last_success.is_none() && Instant::now() < deadline {
@@ -328,6 +341,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
 
         let p1 = a.path_for(1).unwrap();
@@ -398,6 +412,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let origin = PathBuf::from("/tmp/project_one.oxb");
         a.start_for(7, scene.clone(), Some(origin.clone()));

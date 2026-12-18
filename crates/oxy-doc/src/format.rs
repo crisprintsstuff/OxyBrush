@@ -124,6 +124,7 @@
 //!   and bits 5–6 hold horizontal and vertical flips. Earlier readers ignore
 //!   those bits.
 //! - `RROT` (optional): f32 fine rotation in radians for the immediately preceding REFI.
+//! - `LBOL` (optional): a Live Boolean setup and its ordered tool references.
 //! - `OMPH` (optional): OxyMorph source indices, saved vertex correspondence,
 //!   keep weights, paint settings, and comparison view. Version 2 adds
 //!   appearance blending flags and projected triangle correspondence.
@@ -564,6 +565,9 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
         }
     }
 
+    if let Some(raw) = scene.live_boolean.as_ref().and_then(|setup| setup.encode(scene.pieces.len())) {
+        sections.push((*b"LBOL", raw));
+    }
     if let Some(morph) = &scene.oxymorph {
         sections.push((*b"OMPH", encode_morph(morph)));
     }
@@ -1015,6 +1019,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
     let mut scene = SceneData::default();
     let mut reference_bytes = 0;
     let mut rotation_target = None;
+    let mut live_boolean = None;
     for _ in 0..count {
         let tag: [u8; 4] = r.take(4)?.try_into().expect("4 bytes");
         let target = rotation_target.take();
@@ -1022,13 +1027,18 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let packed_len = r.u64()?;
         let crc = r.u32()?;
         let morph = &tag == b"OMPH";
+        let boolean = &tag == b"LBOL";
         let fur_colors = &tag == b"FCL1";
         let cameras = &tag == b"CAMR";
         let camera_lights = &tag == b"PLIT";
-        if !morph && !cameras && !fur_colors && !camera_lights && raw_len > MAX_SECTION_BYTES {
+        if !morph && !cameras && !fur_colors && !camera_lights && !boolean && raw_len > MAX_SECTION_BYTES {
             return Err(Error::Corrupt("section too large".into()));
         }
         let packed = r.take(usize::try_from(packed_len).map_err(|_| truncated())?)?;
+        if boolean && (raw_len > crate::live_boolean::MAX_BYTES as u64 || live_boolean.is_some()) {
+            log::warn!("ignoring oversized or repeated Live Boolean setup");
+            continue;
+        }
         if morph && raw_len > (MORPH_HEADER_BYTES + 1 + MAX_MORPH_VERTICES * MORPH_PROJECTED_BYTES) as u64 {
             log::warn!("ignoring oversized OxyMorph session");
             continue;
@@ -1056,14 +1066,14 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
             .ok_or_else(|| Error::Corrupt("project exceeds decompression budget".into()))?;
         let raw = match lz4_flex::block::decompress(packed, raw_len as usize) {
             Ok(raw) => raw,
-            Err(_) if morph || cameras || fur_colors || camera_lights => {
+            Err(_) if morph || cameras || fur_colors || camera_lights || boolean => {
                 log::warn!("ignoring damaged {} section", String::from_utf8_lossy(&tag));
                 continue;
             }
             Err(e) => return Err(Error::Corrupt(format!("decompression failed: {e}"))),
         };
         if crc32fast::hash(&raw) != crc {
-            if morph || cameras || fur_colors || camera_lights {
+            if morph || cameras || fur_colors || camera_lights || boolean {
                 log::warn!("ignoring {} section with a bad checksum", String::from_utf8_lossy(&tag));
                 continue;
             }
@@ -1541,6 +1551,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
                 Ok(a) => scene.alphas.push(a),
                 Err(e) => log::warn!("ignoring a damaged brush alpha: {e}"),
             },
+            b"LBOL" => live_boolean = Some(raw),
             b"OMPH" => match decode_morph(&raw) {
                 Some(saved) => scene.oxymorph = Some(saved),
                 None => log::warn!("ignoring unsupported or damaged OxyMorph session"),
@@ -1557,6 +1568,12 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
                 None => log::warn!("ignoring unsupported or damaged presentation cameras"),
             },
             _ => log::warn!("skipping unknown section {:?}", String::from_utf8_lossy(&tag)),
+        }
+    }
+    if let Some(raw) = live_boolean {
+        scene.live_boolean = crate::live_boolean::Setup::decode(&raw, scene.pieces.len());
+        if scene.live_boolean.is_none() {
+            log::warn!("ignoring unsupported or damaged Live Boolean setup");
         }
     }
     // No `PIEC` sections is an empty scene, not a damaged file.
@@ -3372,6 +3389,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         }
     }
 
@@ -3433,6 +3451,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let bytes = encode(&data);
         assert_eq!(bytes.windows(4).filter(|w| w == b"CAGE").count(), 1);
@@ -3481,6 +3500,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PLYC").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -3514,6 +3534,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PLYC").count(), 0);
     }
@@ -3581,6 +3602,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"STRK").count(), 1);
         let decoded = decode(&bytes).unwrap().pieces.remove(0);
@@ -3652,6 +3674,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"CRSE").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -3699,6 +3722,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PINS").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -3719,6 +3743,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PINS").count(), 0);
     }
@@ -3840,6 +3865,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBE").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -3890,6 +3916,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBX").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -3947,6 +3974,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBC").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -3976,6 +4004,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert!(!bytes.windows(4).any(|w| w == b"TUBC"));
     }
@@ -4020,6 +4049,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBP").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -4084,6 +4114,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TPRC").count(), 1);
         let loaded = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -4107,6 +4138,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert!(!bytes.windows(4).any(|w| w == b"TPRC"));
     }
@@ -4237,6 +4269,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let bytes = encode(&scene);
         let back = decode(&bytes).unwrap();
@@ -4274,6 +4307,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         let mut reopened = decode(&bytes).unwrap().pieces.remove(0).into_piece();
         let stack = reopened.multires.as_mut().unwrap();
@@ -4312,6 +4346,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let bytes = encode(&scene);
         assert_eq!(bytes.windows(4).filter(|w| w == b"MRPT").count(), 1);
@@ -4354,6 +4389,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let bytes = encode(&scene);
         assert_eq!(bytes.windows(4).filter(|w| w == b"MRCC").count(), 1);
@@ -4414,6 +4450,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let points_at_theirs = |p: &Piece| {
             let map = p.current_origin().expect("origin while topology is unchanged");
@@ -4432,6 +4469,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let bytes = encode(&saved);
         assert_eq!(bytes.windows(4).filter(|w| w == b"VMAP").count(), 1);
@@ -4488,6 +4526,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"MATL").count(), 1);
         let back = decode(&bytes).unwrap();
@@ -4643,6 +4682,7 @@ mod tests {
             references: Vec::new(),
             cameras: Default::default(),
             oxymorph: None,
+            live_boolean: None,
         };
         let bytes = encode(&scene);
         let back = decode(&bytes).unwrap();

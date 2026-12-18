@@ -27,7 +27,7 @@
 | **Browser preview** | [RFC 0077](rfcs/0077-browser-sculpt-preview.md) packages the browser sculpt preview alongside Stable desktop releases. |
 | **In development** | [OxyMorph](rfcs/0056-sculpt-variants.md) Beta includes linked A / Mix / B views, paintable pins, projected pairs, paint and material mixing, saving and resuming unfinished mixes, and animated GLB export. OxySpheres quad base mesh supports up to six links per joint for hands and feet ([RFC 0038](rfcs/0038-oxyspheres-quad-base-mesh.md)). |
 | **Latest release** | [v5.5.0](releases/v5.5.0.md) (2026-12-09). |
-| **Unreleased** | Pen Stamp pressure, vertex-color image stamps, and headless PNG displacement. |
+| **Unreleased** | [Live Boolean stacks](rfcs/0086-live-boolean-preview.md), Pen Stamp pressure, vertex-color image stamps, and headless PNG displacement. |
 | **Viewport materials** | [RFC 0058](rfcs/0058-transmissive-materials.md) adds per-piece Clear Glass and procedural Frosted Glass with optional thickness-based tint and exit refraction. [Glass materials guide](guides/viewport-glass.md) |
 | **Cloth sculpting (Beta)** | [RFC 0065](rfcs/0065-cloth-sculpting.md) adds pinned draping, a local Cloth Brush, contact against multiple mesh pieces and an adjustable ground plane, and optional area and volume retention. |
 | **Surface fur** | [RFC 0059](rfcs/0059-surface-fur.md) has saved grooming, **Rebind coat** after remeshing, adaptive density per pane, and **Bake for print** for solid tufts. |
@@ -63,6 +63,7 @@ Workspace, CI (Windows/Linux/macOS), wgpu matcap renderer, chunked mesh core, he
 - ✅ Face groups, hide/isolate/delete hidden, group color overlay
 - ✅ `.oxb` project format, autosave, crash recovery, unsaved-changes prompt
 - ✅ Background jobs for remesh/merge/decimate; scene-wide undo
+- ✅ Editable Live Boolean stacks with project persistence and independent preview and bake resolutions ([RFC 0086](rfcs/0086-live-boolean-preview.md))
 
 ### Release packaging ✅
 Inno Setup installer, Flatpak (`io.github.crisprintsstuff.OxyBrush`), macOS universal app + DMG (0.1.0), portable archives, app icon, SHA-256 checksums, release-triggered workflow. *(Originally planned for Phase 3.)*

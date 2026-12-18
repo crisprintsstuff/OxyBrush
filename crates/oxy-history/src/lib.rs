@@ -32,6 +32,7 @@ pub(crate) struct ChunkSnapshot {
 
 enum Change {
     References(Vec<oxy_doc::ReferenceImage>),
+    LiveBoolean(Option<oxy_doc::live_boolean::Setup<u64>>),
     Cameras(oxy_doc::cameras::ShotCameras),
     /// Points edited in place. `topology` is the mesh's topology version
     /// when they were recorded: the snapshots only fit that mesh.
@@ -120,6 +121,9 @@ enum Change {
 
 /// Building blocks for compound operations (e.g. merging pieces).
 pub enum Step {
+    LiveBoolean {
+        previous: Option<oxy_doc::live_boolean::Setup<u64>>,
+    },
     Cameras {
         previous: oxy_doc::cameras::ShotCameras,
     },
@@ -197,6 +201,7 @@ impl From<Step> for Change {
     fn from(s: Step) -> Self {
         match s {
             Step::References { previous } => Change::References(previous),
+            Step::LiveBoolean { previous } => Change::LiveBoolean(previous),
             Step::Cameras { previous } => Change::Cameras(previous),
             Step::Topology { piece, previous, previous_multires } => {
                 Change::Topology { piece, mesh: Box::new(previous), multires: previous_multires.map(Box::new) }
@@ -289,7 +294,11 @@ impl Change {
             | Change::Parent { piece, .. }
             | Change::Link { piece, .. }
             | Change::Cage { piece, .. } => Some(*piece),
-            Change::Piece { .. } | Change::Reorder { .. } | Change::References(_) | Change::Cameras(_) => None,
+            Change::Piece { .. }
+            | Change::Reorder { .. }
+            | Change::References(_)
+            | Change::Cameras(_)
+            | Change::LiveBoolean(_) => None,
             Change::Compound(c) => {
                 let first = c.first()?.single_piece()?;
                 c.iter().all(|x| x.single_piece() == Some(first)).then_some(first)
@@ -318,7 +327,7 @@ impl Change {
             | Change::Cage { piece, .. } => *piece == id,
             Change::Piece { piece, .. } => piece.as_ref().is_some_and(|p| p.id == id),
             Change::Reorder { .. } => true,
-            Change::References(_) | Change::Cameras(_) => false,
+            Change::References(_) | Change::Cameras(_) | Change::LiveBoolean(_) => false,
             Change::Compound(c) => c.iter().any(|x| x.touches(id)),
         }
     }
@@ -357,6 +366,7 @@ impl Change {
                 mesh_bytes(mesh) + cage.as_ref().map_or(0, |c| c.positions.len() * 12 + c.faces.len() * 16)
             }
             Change::References(refs) => refs.iter().map(|r| r.pixels.len() + 128).sum::<usize>() + 32,
+            Change::LiveBoolean(setup) => setup.as_ref().map_or(0, |s| std::mem::size_of_val(s.tools.as_slice())),
             Change::Cameras(cameras) => cameras.shots.iter().map(|shot| shot.name.capacity() + 128).sum(),
             Change::Compound(c) => c.iter().map(Change::bytes).sum(),
         }
@@ -366,6 +376,10 @@ impl Change {
     fn swap(&mut self, scene: &mut Scene) -> Option<u64> {
         self.ensure_uncompressed();
         match self {
+            Change::LiveBoolean(previous) => {
+                std::mem::swap(previous, &mut scene.live_boolean);
+                None
+            }
             Change::Cameras(previous) => {
                 std::mem::swap(previous, &mut scene.cameras);
                 None
@@ -1062,6 +1076,25 @@ mod tests {
         s.pieces.push(Piece::new("B", primitives::icosphere(2, 1.0)));
         let b = s.pieces[1].id;
         (s, a, b)
+    }
+
+    #[test]
+    fn clearing_a_live_boolean_setup_is_undoable() {
+        use oxy_doc::live_boolean::{Operation, Setup, Tool};
+        let (mut scene, base, tool) = two_pieces();
+        let setup = Setup {
+            base: Some(base),
+            resolution: 64,
+            tools: vec![Tool { piece: Some(tool), operation: Operation::Difference }],
+        };
+        scene.live_boolean = Some(setup.clone());
+        let mut history = History::default();
+        history.record("Clear Live Boolean", Step::LiveBoolean { previous: scene.live_boolean.take() });
+
+        assert_eq!(history.undo(&mut scene).as_deref(), Some("Clear Live Boolean"));
+        assert_eq!(scene.live_boolean, Some(setup));
+        assert_eq!(history.redo(&mut scene).as_deref(), Some("Clear Live Boolean"));
+        assert!(scene.live_boolean.is_none());
     }
 
     #[test]

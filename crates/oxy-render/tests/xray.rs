@@ -175,6 +175,16 @@ fn xray_and_glass_respect_opaque_depth() {
     xray.xray_scope = XrayScope::Inactive;
     let behind_active = render(&xray, &[item, DrawItem { id: 3, wireframe: true, ..rear }], None);
     assert_eq!(center(&behind_active), center(&solid));
+    let operand = DrawItem { preview: true, active: true, ..rear };
+    let overlay_settings = ViewSettings { boolean_operand: Some(operand.id), ..settings };
+    let overlay = render(&overlay_settings, &[item, operand], None);
+    let tinted = center(&render(&settings, &[operand], None));
+    assert_ne!(center(&overlay), center(&solid), "the Boolean operand is visible behind the result");
+    for (channel, &tint) in tinted.iter().take(3).enumerate() {
+        let expected = srgb_to_linear(center(&solid)[channel]) * 0.7 + srgb_to_linear(tint) * 0.3;
+        assert!((srgb_to_linear(center(&overlay)[channel]) - expected).abs() < 0.01);
+    }
+    assert_eq!(sample(&overlay, 1, 1), sample(&solid, 1, 1), "the overlay only covers the operand");
     assert_eq!(
         center(&render(&xray, &[rear], None)),
         center(&render(&ViewSettings { xray_scope: XrayScope::AllVisible, ..xray }, &[rear], None))
