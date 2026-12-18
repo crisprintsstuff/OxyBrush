@@ -95,6 +95,10 @@ enum Change {
         piece: u64,
         key: Option<String>,
     },
+    Symmetry {
+        piece: u64,
+        value: Option<oxy_mesh::symmetry::Symmetry>,
+    },
     /// A piece was moved from one position to another in the pieces list.
     Reorder {
         from: usize,
@@ -167,6 +171,11 @@ pub enum Step {
         piece: u64,
         previous: bool,
     },
+    /// The piece's mirror and radial settings before the change.
+    Symmetry {
+        piece: u64,
+        previous: Option<oxy_mesh::symmetry::Symmetry>,
+    },
     /// The piece's material key before the change.
     Material {
         piece: u64,
@@ -201,6 +210,7 @@ impl From<Step> for Change {
             Step::Fur { piece, previous } => Change::Fur { piece, coat: previous },
             Step::FurColors { piece, previous } => Change::FurColors { piece, colors: previous },
             Step::Visible { piece, previous } => Change::Visible { piece, visible: previous },
+            Step::Symmetry { piece, previous } => Change::Symmetry { piece, value: previous },
             Step::Material { piece, previous } => Change::Material { piece, key: previous },
             Step::Reordered { from, to } => Change::Reorder { from: to, to: from },
             Step::Parent { piece, previous } => Change::Parent { piece, parent: previous },
@@ -274,6 +284,7 @@ impl Change {
             | Change::Fur { piece, .. }
             | Change::FurColors { piece, .. }
             | Change::Visible { piece, .. }
+            | Change::Symmetry { piece, .. }
             | Change::Material { piece, .. }
             | Change::Parent { piece, .. }
             | Change::Link { piece, .. }
@@ -300,6 +311,7 @@ impl Change {
             | Change::Fur { piece, .. }
             | Change::FurColors { piece, .. }
             | Change::Visible { piece, .. }
+            | Change::Symmetry { piece, .. }
             | Change::Material { piece, .. }
             | Change::Parent { piece, .. }
             | Change::Link { piece, .. }
@@ -337,6 +349,7 @@ impl Change {
                 })
             }
             Change::Visible { .. } | Change::Reorder { .. } | Change::Parent { .. } => 16,
+            Change::Symmetry { .. } => 16,
             Change::Material { key, .. } => 32 + key.as_ref().map_or(0, String::capacity),
             Change::Link { .. } => 80,
             Change::Piece { piece, .. } => piece.as_ref().map_or(0, |p| mesh_bytes(&p.mesh)),
@@ -421,6 +434,10 @@ impl Change {
             Change::Visible { piece, visible } => {
                 let p = scene.get_mut(*piece)?;
                 std::mem::swap(&mut p.visible, visible);
+                Some(*piece)
+            }
+            Change::Symmetry { piece, value } => {
+                std::mem::swap(&mut scene.get_mut(*piece)?.symmetry, value);
                 Some(*piece)
             }
             Change::Material { piece, key } => {

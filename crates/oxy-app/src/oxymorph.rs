@@ -407,7 +407,12 @@ fn saved_order(piece: &Piece) -> Vec<u32> {
 
 /// A regular sculptable piece using the displayed mesh and its material.
 fn variant(name: String, src: &Piece, mesh: Mesh) -> Piece {
-    Piece { symmetry_center: src.symmetry_center, material: src.material.clone(), ..Piece::new(name, mesh) }
+    Piece {
+        symmetry_center: src.symmetry_center,
+        symmetry: src.symmetry,
+        material: src.material.clone(),
+        ..Piece::new(name, mesh)
+    }
 }
 
 impl Editor {

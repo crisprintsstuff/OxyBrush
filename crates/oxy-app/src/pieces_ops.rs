@@ -22,6 +22,7 @@ pub struct CopiedPiece {
     pub mesh: Mesh,
     pub multires: Option<oxy_mesh::multires::Multires>,
     pub symmetry_center: Option<Vec3>,
+    pub symmetry: Option<oxy_sculpt::Symmetry>,
     pub material: Option<String>,
     /// Index in the same clipboard batch when its parent was copied alongside it.
     pub parent_in_batch: Option<usize>,
@@ -696,6 +697,7 @@ impl Editor {
                     mesh: piece.mesh.clone(),
                     multires: piece.multires.clone(),
                     symmetry_center: piece.symmetry_center,
+                    symmetry: piece.symmetry,
                     material: piece.material.clone(),
                     parent_in_batch,
                     strokes,
@@ -742,6 +744,7 @@ impl Editor {
                 visible: item.visible,
                 multires,
                 symmetry_center: item.symmetry_center,
+                symmetry: item.symmetry,
                 material: item.material.clone(),
                 ..Piece::new(name, mesh)
             };
