@@ -88,6 +88,8 @@ const MAGIC: &[u8; 4] = b"OXSR";
 /// 11 delays the initial directional dab and uses continuous alpha repeats.
 /// 12 records the Kelvin Grab mode.
 const VERSION: u8 = 13;
+// Versions 14 and 15 are Beta recipe extensions.
+const PAINT_COVERAGE_VERSION: u8 = 16;
 /// Most events a saved recipe may claim (a sanity bound for damaged files).
 const MAX_EVENTS: usize = 4_000_000;
 
@@ -139,7 +141,7 @@ impl StrokeRecipe {
     /// The recipe as bytes, for saving.
     ///
     /// ```text
-    /// "OXSR"  version:u8 (1 through 11)
+    /// "OXSR"  version:u8 (1 through 13, or 16 for Paint coverage)
     /// brush:text  falloff:text  shape:text          keys as in brush presets
     /// radius strength focal_shift spacing auto_smooth gravity spray
     ///   noise_scale crease_pinch : f32 each
@@ -154,6 +156,7 @@ impl StrokeRecipe {
     /// [version 4+: strength_curve:f32*4 size_curve:f32*4]
     /// [version 6+: hue:f32 saturation:f32 value:f32 per_dab:u8 seed:u64]
     /// [alpha: name:text size:u32 id:u64 rotation:f32 follow:u8 up:f32*3]
+    /// [version 16, with alpha: mid_value:f32 compatibility:u8 after the tiling fields]
     /// events:u32 then per event  tag:u8
     ///   0 sample:   position:f32*3 normal:f32*3 pressure:f32 spacing:f32 strength:f32 max_dabs:u32
     ///   1 stamp:    position:f32*3 normal:f32*3 pressure:f32 repeats:u32
@@ -165,7 +168,9 @@ impl StrokeRecipe {
     /// Version 1's `id` is a sample of the raw sample bits, matched with
     /// the name ([`AlphaLookup::Legacy`]).
     pub fn to_bytes(&self) -> Vec<u8> {
-        let version = if self.settings.kind == crate::BrushKind::Smooth && !self.settings.legacy_smooth_strength {
+        let version = if self.settings.kind == crate::BrushKind::Paint && !self.settings.legacy_paint_coverage {
+            PAINT_COVERAGE_VERSION
+        } else if self.settings.kind == crate::BrushKind::Smooth && !self.settings.legacy_smooth_strength {
             13
         } else if self.settings.kind == crate::BrushKind::KelvinGrab
             && self.settings.kelvin_grab_mode != crate::KelvinGrabMode::Adaptive
@@ -283,6 +288,11 @@ impl StrokeRecipe {
                 put_f32(&mut b, a.rotate_jitter);
                 b.push(u8::from(a.rotate_jitter_per_dab));
             }
+            if version == PAINT_COVERAGE_VERSION {
+                // Stable uses zero as the alpha's neutral value.
+                put_f32(&mut b, 0.0);
+                b.push(u8::from(self.legacy_alpha) | (u8::from(s.legacy_smooth_strength) << 1));
+            }
         }
         if version >= 8 {
             b.extend_from_slice(&self.rotate_jitter_seed.to_le_bytes());
@@ -329,7 +339,7 @@ impl StrokeRecipe {
             return Err("not a stroke recipe".into());
         }
         let version = r.u8()?;
-        if !(1..=VERSION).contains(&version) {
+        if !(1..=VERSION).contains(&version) && version != PAINT_COVERAGE_VERSION {
             return Err(format!("stroke recipe version {version} is newer than this version reads"));
         }
         let kind = preset::kind_from_key(&r.text()?).ok_or("unknown brush")?;
@@ -377,6 +387,7 @@ impl StrokeRecipe {
             auto_smooth,
             legacy_triangle_smooth: sym & 8 == 0,
             legacy_smooth_strength: kind == crate::BrushKind::Smooth && version < 13,
+            legacy_paint_coverage: kind == crate::BrushKind::Paint && version < PAINT_COVERAGE_VERSION,
             gravity,
             spray,
             noise_scale,
@@ -412,6 +423,7 @@ impl StrokeRecipe {
         } else {
             (crate::PaintJitter::default(), 0)
         };
+        let mut legacy_alpha = false;
         let alpha = if flags & 32 != 0 {
             let name = r.text()?;
             let size = r.u32()?;
@@ -437,6 +449,16 @@ impl StrokeRecipe {
             } else {
                 AlphaLookup::Content { size, id: fingerprint }
             };
+            if version == PAINT_COVERAGE_VERSION {
+                if r.f32()? != 0.0 {
+                    return Err("this Paint recipe uses a custom alpha neutral value".into());
+                }
+                let compatibility = r.u8()?;
+                legacy_alpha = compatibility & 1 != 0;
+                settings.legacy_smooth_strength = compatibility & 2 != 0;
+            } else {
+                legacy_alpha = version < 11 && (follow_stroke || roll || tile);
+            }
             let alpha = find_alpha(lookup).ok_or_else(|| format!("alpha {name:?} not found"))?;
             Some(AlphaStamp {
                 alpha,
@@ -491,7 +513,7 @@ impl StrokeRecipe {
             paint_jitter,
             paint_seed,
             rotate_jitter_seed,
-            legacy_alpha: version < 11 && alpha.as_ref().is_some_and(|a| a.follow_stroke || a.roll || a.tile),
+            legacy_alpha,
             alpha,
             events,
         })
@@ -1110,6 +1132,50 @@ mod tests {
         let mut third = base.clone();
         loaded.replay(&mut third, &mut |_, _| {});
         assert_eq!(third.positions, wide_mesh.positions);
+    }
+
+    #[test]
+    fn paint_coverage_round_trips_and_older_recipes_keep_peak_blending() {
+        use crate::{BrushKind, BuiltinAlpha};
+
+        let mut base = primitives::icosphere(4, 1.0);
+        base.color.fill(Vec3::X);
+        let settings = BrushSettings {
+            kind: BrushKind::Paint,
+            radius: 0.35,
+            strength: 0.85,
+            pressure_strength: false,
+            pressure_radius: false,
+            ..Default::default()
+        };
+        let alpha = Arc::new(BuiltinAlpha::Square.generate(32));
+        let find_alpha = |lookup: AlphaLookup<'_>| lookup.matches(&alpha).then(|| Arc::clone(&alpha));
+        let mut live = base.clone();
+        let mut stroke = Stroke::new(settings, Symmetry { x: true, ..Default::default() }, false)
+            .with_paint_color(Vec3::Y)
+            .with_alpha(Some(AlphaStamp::new(Arc::clone(&alpha))))
+            .with_recording();
+        for i in 0..40 {
+            let p = (Vec3::Z + Vec3::Y * (i as f32 * 0.035 - 0.7)).normalize();
+            stroke.add_sample(&mut live, StrokeSample { position: p, normal: p, pressure: 1.0 }, &mut |_, _| {});
+        }
+        stroke.finish(&mut live, &mut |_, _| {});
+        let recipe = stroke.take_recipe().unwrap();
+        let decoded = StrokeRecipe::from_bytes(&recipe.to_bytes(), &find_alpha).unwrap();
+        assert!(!decoded.settings.legacy_paint_coverage);
+        let mut replayed = base.clone();
+        decoded.replay(&mut replayed, &mut |_, _| {});
+        assert_eq!(replayed.color, live.color);
+
+        let old = StrokeRecipe::from_bytes(&recipe.encode(13), &find_alpha).unwrap();
+        assert!(old.settings.legacy_paint_coverage);
+        let mut legacy = base.clone();
+        old.replay(&mut legacy, &mut |_, _| {});
+        assert_ne!(legacy.color, live.color);
+        let resaved = StrokeRecipe::from_bytes(&old.to_bytes(), &find_alpha).unwrap();
+        assert!(resaved.settings.legacy_paint_coverage);
+        resaved.replay(&mut base, &mut |_, _| {});
+        assert_eq!(base.color, legacy.color);
     }
 
     #[test]
