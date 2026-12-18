@@ -4,7 +4,13 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-18
+
 ### Added
+
+- **Per-piece symmetry.** Store mirror and radial settings separately for each piece.
+
+- **Browser preview package.** Download the matching browser build and run it locally or host it as static files.
 
 - **Custom menus.** Build nested command menus, assign keys to open them at the pointer, pin commands to the toolbar, and save or load `.oxlayout` profiles. [RFC 0089](docs/rfcs/0089-custom-menus.md)
 
@@ -14,6 +20,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 - **Headless PNG displacement.** Use `oxybrush-cli stamp` to place a PNG alpha on a mesh or project piece by ray, size, strength, and rotation. [#721](https://github.com/crisprintsstuff/OxyBrush/issues/721)
 
 ### Fixed
+
+- **Paint overlap.** Soft vertex paint passes blend where their falloffs overlap.
+- **Remesh density grid.** Grid spacing follows the target resolution.
+- **Interface.** Slider thickness updates when changed. Radial symmetry is available from Tools and the Symmetry panel.
 
 - **Pen Stamp previews.** The ring follows the pen's size pressure and lifting the pen keeps the pressure used for the preview. [#720](https://github.com/crisprintsstuff/OxyBrush/issues/720)
 
