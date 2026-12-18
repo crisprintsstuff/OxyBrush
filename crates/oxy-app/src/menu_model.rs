@@ -433,6 +433,7 @@ fn tools_menu(ed: &Editor, busy: bool) -> Vec<Node> {
         cmd(Cmd::OxyMorph, "OxyMorph (Beta)…"),
         cmd(Cmd::ScaleCoverWindow, "Scale cover…"),
         sub("Transform", gizmo),
+        cmd(Cmd::RadialSymmetry, "Radial symmetry…"),
         sub("Symmetrize", symmetrize),
         Node::Separator,
         cmd(Cmd::Retopology, "Retopology (draw quads)…"),
