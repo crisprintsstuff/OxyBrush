@@ -8,6 +8,7 @@
 pub mod autosave;
 pub mod cameras;
 pub mod format;
+pub mod live_boolean;
 
 use glam::{Mat4, Vec3};
 use oxy_mesh::multires::Multires;
@@ -849,6 +850,7 @@ pub struct SceneData {
     pub references: Vec<ReferenceImage>,
     pub cameras: cameras::ShotCameras,
     pub oxymorph: Option<SavedMorph>,
+    pub live_boolean: Option<live_boolean::Setup<u32>>,
 }
 
 /// An unfinished OxyMorph mix, indexed by the saved pieces and their
@@ -921,6 +923,7 @@ pub struct Scene {
     pub references: Vec<ReferenceImage>,
     pub cameras: cameras::ShotCameras,
     active: usize,
+    pub live_boolean: Option<live_boolean::Setup<u64>>,
     solo_visibility: Option<std::collections::HashMap<u64, bool>>,
 }
 
@@ -931,6 +934,7 @@ impl Scene {
             active: 0,
             references: Vec::new(),
             cameras: Default::default(),
+            live_boolean: None,
             solo_visibility: None,
         }
     }
@@ -943,6 +947,7 @@ impl Scene {
             active: 0,
             references: Vec::new(),
             cameras: Default::default(),
+            live_boolean: None,
             solo_visibility: None,
         }
     }
@@ -1126,13 +1131,22 @@ impl Scene {
             references: self.references.clone(),
             cameras: self.cameras.clone(),
             oxymorph: None,
+            live_boolean: self
+                .live_boolean
+                .as_ref()
+                .map(|setup| setup.map_pieces(|id| u32::try_from(self.index_of(id)?).ok())),
         }
     }
 
     /// An empty piece list is an empty scene (File > New > Empty scene).
     pub fn from_data(mut data: SceneData) -> Option<Self> {
         if data.pieces.is_empty() {
-            return Some(Self { references: data.references, cameras: data.cameras, ..Self::empty() });
+            return Some(Self {
+                references: data.references,
+                cameras: data.cameras,
+                live_boolean: data.live_boolean.map(|setup| setup.map_pieces(|_| None)),
+                ..Self::empty()
+            });
         }
         let saved_instancers: Vec<Vec<SavedInstancer>> =
             data.pieces.iter_mut().map(|p| std::mem::take(&mut p.instancers)).collect();
@@ -1142,6 +1156,8 @@ impl Scene {
             data.pieces.iter().map(|p| p.spheres.as_deref().and_then(|r| r.generated_mesh)).collect();
         let skins_of: Vec<Option<Box<ArmatureRecipe>>> = data.pieces.iter_mut().map(|p| p.skin_of.take()).collect();
         let mut pieces: Vec<Piece> = data.pieces.into_iter().map(PieceData::into_piece).collect();
+        let live_boolean =
+            data.live_boolean.map(|setup| setup.map_pieces(|index| pieces.get(index as usize).map(|p| p.id)));
         // A mesh saved with the spheres it was made from (4.0.0-beta.23.3)
         // gets them back as an OxySpheres piece, at the end so the saved
         // places of the other pieces still hold.
@@ -1201,8 +1217,14 @@ impl Scene {
             }
         }
         // Break any cycles that might exist from corrupt files:
-        let temp_scene =
-            Scene { pieces, active: 0, references: Vec::new(), cameras: Default::default(), solo_visibility: None };
+        let temp_scene = Scene {
+            pieces,
+            active: 0,
+            references: Vec::new(),
+            cameras: Default::default(),
+            live_boolean: None,
+            solo_visibility: None,
+        };
         let mut safe_parents = Vec::new();
         for p in &temp_scene.pieces {
             let mut ok_parent = p.parent;
@@ -1219,7 +1241,14 @@ impl Scene {
             p.parent = parent;
         }
         let active = data.active.min(pieces.len() - 1);
-        Some(Self { pieces, active, references: data.references, cameras: data.cameras, solo_visibility: None })
+        Some(Self {
+            pieces,
+            active,
+            references: data.references,
+            cameras: data.cameras,
+            live_boolean,
+            solo_visibility: None,
+        })
     }
 }
 

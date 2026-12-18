@@ -137,6 +137,7 @@ commands! {
     Remesh => "Voxel remesh", "Ctrl+R", "Rebuild the active piece with clean, even triangles. Removes subdivision levels.";
     OxyRemesh => "OxyRemesh", "", "Rebuild the active piece as a lighter pure-quad mesh aligned to its shape (field-aligned remesh). Keeps paint, mask and face groups. Adaptivity, anisotropy, last-stroke guide and mask pole attractor are under Topology > OxyRemesh options. Removes subdivision levels. Runs in the background.";
     ProjectDetail => "Project detail", "", "Project the active piece onto the other visible pieces. Masked areas stay put and a soft mask reduces movement. Enable Mesh > Transfer vertex color to carry paint. Topology stays the same and subdivision levels are removed. Runs in the background with one undo step. For one source, use Mesh > Project onto…";
+    LiveBoolean => "Live Boolean", "", "Preview an ordered Boolean stack, save it with the project or bake a separate mesh.";
     Decimate => "Decimate", "", "Preview a lower triangle count and compare against the original shape.";
     DeleteHidden => "Delete hidden faces", "", "Remove hidden faces from the mesh.";
     CaptureAlpha => "Capture alpha from view", "", "Make an alpha from what the viewport shows: the depth of the model in the middle of the view, nearest parts white, at the size chosen next to it (up to 4096 px). It is added to the alphas and selected; use it with Stamp strokes to copy that shape onto a surface.";

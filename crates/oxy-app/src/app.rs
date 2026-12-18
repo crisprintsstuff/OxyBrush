@@ -836,7 +836,21 @@ impl App {
         ed.check_link_topology();
         ed.oxymorph_refresh_comparison();
         let compare = ed.oxymorph_comparison().map(|(_, pair)| pair);
-        let shown = |p: &oxy_doc::Piece| compare.map_or(p.visible, |pair| pair.contains(&p.id));
+        let boolean_setup = crate::live_boolean_ui::viewport_setup(ed);
+        let sculpt_operand = boolean_setup.and_then(|_| crate::live_boolean_ui::sculpt_operand(ed));
+        let covered_boolean_tools = boolean_setup.map(|setup| {
+            let mut tools = [None; oxy_doc::live_boolean::MAX_OPERATIONS];
+            for (slot, tool) in tools.iter_mut().zip(&setup.tools) {
+                *slot = tool.piece;
+            }
+            tools
+        });
+        let boolean_hidden = |id| {
+            sculpt_operand != Some(id) && covered_boolean_tools.as_ref().is_some_and(|tools| tools.contains(&Some(id)))
+        };
+        let shown =
+            |p: &oxy_doc::Piece| compare.map_or(p.visible && !boolean_hidden(p.id), |pair| pair.contains(&p.id));
+
         let ids: Vec<u64> = ed.scene.pieces.iter().filter(|p| shown(p)).map(|p| p.id).collect();
         // A hidden source still supplies the geometry of copies on a shown host.
         let sources: Vec<u64> = if compare.is_some() {
@@ -865,7 +879,7 @@ impl App {
         let proxied: Vec<u64> = if compare.is_some() {
             Vec::new()
         } else {
-            ids.iter().copied().filter(|&id| ed.lighter_proxy_mut(id).is_some()).collect()
+            ids.iter().copied().filter(|&id| sculpt_operand != Some(id) && ed.lighter_proxy_mut(id).is_some()).collect()
         };
         let proxy_id = |id: u64| id | PROXY_FLAG;
         let kept_proxies: Vec<u64> = ed.documents[ed.active_document].proxies.keys().map(|&id| proxy_id(id)).collect();
@@ -972,8 +986,8 @@ impl App {
                     fur_colors: None,
                     glass: glass.get(&p.id).copied(),
                 });
-            } else if p.visible
-                && Some(p.id) != curve_piece
+            } else if shown(p)
+                && (Some(p.id) != curve_piece || Some(p.id) == sculpt_operand)
                 && Some(p.id) != retopo_piece
                 && !morph_pair.is_some_and(|pair| pair.contains(&p.id))
             {
@@ -982,7 +996,7 @@ impl App {
                 items.push(oxy_render::DrawItem {
                     id: shown,
                     active: p.id == active,
-                    preview: false,
+                    preview: Some(p.id) == sculpt_operand,
                     material,
                     instances: None,
                     wireframe: Some(p.id) == poly_wire,
@@ -1007,7 +1021,7 @@ impl App {
             .filter(|p| {
                 compare.is_none()
                     && p.fur.is_some()
-                    && p.visible
+                    && shown(p)
                     && p.multires.is_none()
                     && Some(p.id) != curve_piece
                     && Some(p.id) != retopo_piece
@@ -1021,7 +1035,7 @@ impl App {
         draws.extend(fur_draws);
         let scatter_pending = ed.instance_scatter_pending();
         for d in &draws {
-            if morph_pair.is_some_and(|pair| pair.contains(&d.host)) {
+            if boolean_hidden(d.host) || morph_pair.is_some_and(|pair| pair.contains(&d.host)) {
                 continue;
             }
             if self.instance_uploaded.get(&d.key) != Some(&d.generation) {
@@ -1130,6 +1144,7 @@ impl App {
 
         let mut encoder = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let mut view_settings = oxy_render::ViewSettings {
+            boolean_operand: sculpt_operand,
             scene_bounds: {
                 let b = ed.oxymorph_compare_bounds().unwrap_or_else(|| ed.scene.bounds());
                 (!b.is_empty()).then(|| (b.min.to_array(), b.max.to_array()))

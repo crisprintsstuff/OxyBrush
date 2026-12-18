@@ -1044,6 +1044,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     dialogs(ui, ed, &mut action);
     crate::deform_ui::deform_window(ui.ctx(), ed);
     crate::decimate_ui::window(ui.ctx(), ed);
+    crate::live_boolean_ui::window(ui.ctx(), ed);
     crate::cloth_ui::window(ui.ctx(), ed);
     if crate::surface_noise_ui::surface_noise_window(ui.ctx(), ed) {
         action = Some(UiAction::LoadSurfaceNoiseAlpha);
@@ -5749,6 +5750,10 @@ fn mesh_actions(ui: &mut Ui, ed: &mut Editor, busy: bool) {
         ui.add_enabled(!busy, egui::Checkbox::new(&mut ed.project_detail_color, "Transfer vertex color")),
         plain::PROJECT_COLOR,
     );
+    if tips::button_on(ui, !busy, "Live Boolean…", Cmd::LiveBoolean).clicked() {
+        crate::live_boolean_ui::open(ed);
+        ui.close();
+    }
     tips::menu(ui, "Boolean", plain::BOOLEAN_MENU, |ui| {
         let Some(active_id) = ed.scene.try_active().map(|p| p.id) else {
             ui.label(RichText::new("Needs a piece").weak());
