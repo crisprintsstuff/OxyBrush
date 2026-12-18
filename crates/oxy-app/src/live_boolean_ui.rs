@@ -488,7 +488,7 @@ pub(crate) fn window(ctx: &egui::Context, ed: &mut Editor) {
     let doc = &mut ed.documents[ed.active_document];
     let draft = doc.live_boolean_draft.as_mut().unwrap();
     let mut view = draft.view;
-    egui::Window::new("Live Boolean").default_pos(egui::pos2(18.0, 150.0)).open(&mut open_window).show(ctx, |ui| {
+    egui::Window::new("Live Boolean").default_pos(egui::pos2(18.0, 200.0)).open(&mut open_window).show(ctx, |ui| {
         edit_stack(ui, &doc.scene, &mut setup);
         ui.add(crate::widgets::Bar(
             egui::Slider::new(&mut setup.resolution, MIN_RESOLUTION..=MAX_RESOLUTION).text("Preview resolution"),
