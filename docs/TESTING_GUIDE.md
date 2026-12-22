@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-5.6.0-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-5.6.1-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -44,6 +44,11 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 5.6.1 smoke test
+
+- Leave an empty window and then a populated project untouched for 30 seconds each. Watch GPU activity settle. Move the pointer, run a subdivision and check that the result appears without extra input. Confirm an edited project autosaves.
+- With a single window listening, send a model from Blender. Turn off **Preferences > General > Listen for Blender sends**, restart, and check that the option stays off. Open a link file manually, then re-enable listening and try sending again.
 
 ## 5.6.0 smoke test
 

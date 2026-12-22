@@ -52,6 +52,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.6.1" date="2026-12-22" type="stable">
+      <description>
+        <p>Reduce idle viewport redraws and turn background listening for Blender sends on or off in Preferences.</p>
+      </description>
+      <url>https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.6.1</url>
+    </release>
     <release version="5.6.0" date="2026-12-18" type="stable">
       <description>
         <p>Edit and save Live Boolean stacks, arrange Custom menus and toolbar pins, and try the Stable browser preview.</p>
