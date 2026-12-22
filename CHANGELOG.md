@@ -4,6 +4,14 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Listen for Blender sends** in Preferences > General lets you turn background inbox checks off and back on without restarting.
+
+### Fixed
+
+- Idle windows stop redrawing for empty Blender bridge checks and routine maintenance. Autosave and background jobs continue while the viewport sleeps. (#743)
+
 ## [5.6.0] - 2026-12-18
 
 ### Added

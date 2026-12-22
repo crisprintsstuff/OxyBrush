@@ -370,6 +370,7 @@ pub struct Settings {
     /// Show the welcome window every time OxyBrush starts (it always shows
     /// on the very first start).
     pub welcome_at_startup: bool,
+    pub bridge_listen: bool,
     pub autosave_minutes: f32,
     pub matcap: MatcapPreset,
     pub shelf: ShelfPosition,
@@ -1178,6 +1179,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             high_contrast: false,
             welcome_at_startup: false,
+            bridge_listen: true,
             autosave_minutes: 2.0,
             matcap: MatcapPreset::Terracotta,
             shelf: ShelfPosition::Left,
@@ -1351,12 +1353,13 @@ impl Settings {
         let wireframe_color = format_rgb(self.wireframe_color);
         format!(
             "# OxyBrush settings. Safe to delete: defaults are used for anything missing.\n\
-             layout = {}\nui_scale = {}\nhigh_contrast = {}\nwelcome_at_startup = {}\n\
+             layout = {}\nui_scale = {}\nhigh_contrast = {}\nwelcome_at_startup = {}\nbridge_listen = {}\n\
              autosave_minutes = {}\nmaterial = {}\nshelf = {}\npanels = {}\nquick_bar = {}\nbrush_order = {}\nambient_occlusion = {}\ncavity = {}\nanti_aliasing = {}\nupdates = {}\nupdate_channel = {}\nupdate_last_check = {}\nupdate_skip = {}\nupdate_beta_skip = {}\nflat_shading = {}\nbackface_culling = {}\nhard_edge_angle = {}\nwireframe = {}\nwireframe_opacity = {}\nwireframe_color = {}\nstroke_from_empty = {}\nsurface_cursor = {}\nhide_cursor_during_stroke = {}\nagent_mcp = {}\nsplit_view = {}\nsplit_ratio = {}\ncustom_matcap = {}\nbackground_style = {}\nbackground = {}\nbackground_center = {}\nfocal_mm = {}\ntheme = {}\naccent = {}\ncustom_accent = {}, {}, {}\ncorner_style = {}\nslider_size = {}\nbutton_color = {}\nbrush_icon_color = {}\nbrush_icon_custom = {}\nmax_triangles = {}\nextract_thickness = {}\nextract_smooth = {}\nremesh_engine = {}\n",
             self.layout.key(),
             self.ui_scale,
             self.high_contrast,
             self.welcome_at_startup,
+            self.bridge_listen,
             self.autosave_minutes,
             matcap_key(self.matcap),
             self.shelf.key(),
@@ -1595,6 +1598,7 @@ impl Settings {
                     }
                 }
                 "high_contrast" => s.high_contrast = v.parse().unwrap_or(s.high_contrast),
+                "bridge_listen" => s.bridge_listen = v.parse().unwrap_or(s.bridge_listen),
                 "welcome_at_startup" => s.welcome_at_startup = v.parse().unwrap_or(s.welcome_at_startup),
                 "autosave_minutes" => {
                     if let Ok(x) = v.parse::<f32>()
@@ -2005,6 +2009,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bridge_listening_defaults_on_and_remembers_the_opt_out() {
+        assert!(Settings::from_text("welcome_at_startup = false").bridge_listen);
+        let off = Settings::from_text("bridge_listen = false");
+        assert!(!Settings::from_text(&off.to_text()).bridge_listen);
+    }
+
+    #[test]
     fn studio_theme_is_saved_and_graphite_stays_the_default() {
         assert_eq!(Settings::default().theme, ThemePreset::Graphite);
         let s = Settings { theme: ThemePreset::Studio, ..Settings::default() };
@@ -2163,6 +2174,7 @@ mod tests {
             ui_scale: 1.5,
             high_contrast: true,
             welcome_at_startup: true,
+            bridge_listen: false,
             autosave_minutes: 5.0,
             matcap: MatcapPreset::Jade,
             shelf: ShelfPosition::Bottom,
