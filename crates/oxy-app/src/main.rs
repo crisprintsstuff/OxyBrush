@@ -222,7 +222,11 @@ fn main() {
         }
     }
 
-    let registration = if auto.screenshot.is_none() && !auto.demo {
+    // Read the listener preference before taking the receiver lock or
+    // forwarding an explicit --link launch. Reuse the settings in App.
+    let settings_path = if auto.screenshot.is_none() { settings::Settings::default_path() } else { None };
+    let loaded = settings_path.as_deref().and_then(settings::Settings::load);
+    let registration = if auto.screenshot.is_none() && !auto.demo && loaded.as_ref().is_none_or(|s| s.bridge_listen) {
         let outgoing = (link_launch && files.len() == 1 && bridge::is_manifest(&files[0])).then(|| files[0].as_path());
         bridge::Inbox::register(outgoing)
     } else {
@@ -313,7 +317,7 @@ fn main() {
     if (auto.screenshot.is_some() || auto.demo) && files.len() > 1 {
         files.truncate(1);
     }
-    let mut app = app::App::new(files, auto, log_path);
+    let mut app = app::App::new(files, auto, log_path, loaded);
     app.set_event_proxy(event_loop.create_proxy());
     app.bridge_inbox = bridge_inbox;
     if let Err(e) = event_loop.run_app(&mut app) {

@@ -1734,6 +1734,12 @@ fn settings_general_tab(ui: &mut Ui, ed: &mut Editor) {
     ui.label(RichText::new("Startup & Sculpting").strong());
     tips::check_plain(ui, &mut ed.welcome_at_startup, "Show welcome window at startup", plain::WELCOME_STARTUP);
     tips::check_plain(ui, &mut ed.restore_session, "Reopen last session's projects at startup", plain::RESTORE_SESSION);
+    tips::check_plain(
+        ui,
+        &mut ed.bridge_listen,
+        "Listen for Blender sends",
+        "Receive models in this window through the local bridge inbox. Turn off to stop checking for sends. You can still open link files manually.",
+    );
     new_tab_material_row(ui, ed);
     if cfg!(not(target_os = "macos")) {
         tips::check_plain(

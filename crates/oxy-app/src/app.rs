@@ -180,7 +180,12 @@ fn valid_pressure(pressure: f32) -> Option<f32> {
 }
 
 impl App {
-    pub fn new(initial_files: Vec<PathBuf>, auto: AutoRun, log_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        initial_files: Vec<PathBuf>,
+        auto: AutoRun,
+        log_path: Option<PathBuf>,
+        loaded: Option<crate::settings::Settings>,
+    ) -> Self {
         let (dialog_tx, dialog_rx) = std::sync::mpsc::channel();
         // Automated runs (CI screenshots) neither read nor write the user's settings.
         let settings_path = if auto.screenshot.is_none() { crate::settings::Settings::default_path() } else { None };
@@ -194,7 +199,6 @@ impl App {
             keymap.apply_navigation_preset(preset);
         }
         let saved_keymap = keymap.to_text();
-        let loaded = settings_path.as_deref().and_then(crate::settings::Settings::load);
         let first_start = settings_path.is_some() && loaded.is_none();
         let settings = loaded.unwrap_or_default();
         let pending_session = if settings.restore_session
@@ -468,10 +472,30 @@ impl App {
     fn persist_settings(&mut self, now: bool) {
         let Some(path) = &self.settings_path else { return };
         let current = self.editor.settings();
+        // Save listener changes immediately so the next --link launch uses
+        // the same preference as this window. Only try the lock on a change.
+        let bridge_changed = current.bridge_listen != self.saved_settings.bridge_listen;
+        if bridge_changed {
+            self.bridge_inbox = if current.bridge_listen {
+                match crate::bridge::Inbox::register(None) {
+                    Ok(crate::bridge::Registration::Receiver(inbox)) => Some(inbox),
+                    Ok(_) => {
+                        self.editor.status = "Another window may already be listening for Blender sends.".into();
+                        None
+                    }
+                    Err(error) => {
+                        self.editor.status = format!("Could not listen for Blender sends: {error}");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+        }
         if current != self.saved_settings && self.settings_changed_at.is_none() {
             self.settings_changed_at = Some(Instant::now());
         }
-        let due = self.settings_changed_at.is_some_and(|t| now || t.elapsed().as_secs_f32() > 1.0);
+        let due = self.settings_changed_at.is_some_and(|t| now || bridge_changed || t.elapsed().as_secs_f32() > 1.0);
         if due {
             match current.save(path) {
                 Ok(()) => log::info!("saved settings to {}", path.display()),
@@ -749,6 +773,7 @@ impl App {
         }
         self.editor.window_maximized = g.window.is_maximized();
         raw.screen_rect = screen_rect;
+        poll_background(&mut self.editor);
         let mut action = None;
         let mut canvas = egui::Rect::NOTHING;
         let ed = &mut self.editor;
@@ -801,7 +826,6 @@ impl App {
             }
             self.applied_matcap = Some(want);
         }
-        ed.poll_job();
         ed.deform_poll();
         ed.sync_model_radius();
         ed.living_sync();
@@ -812,8 +836,6 @@ impl App {
         ed.enforce_shared_undo_cap();
         ed.watch_uvs();
         ed.tick_gizmo_session();
-        ed.tick_autosave();
-        ed.updater.tick(crate::updates::now_secs());
         // Agent calls run after the user's finished job and before the mesh is uploaded.
         crate::agent::poll_inboxes(ed, self.agent.as_mut(), self.plugin_inbox.as_mut(), &mut self.shot_reply);
         let title = ed.title();
@@ -2148,6 +2170,16 @@ impl App {
     }
 }
 
+/// Keep worker results and autosave moving even when no frame is due.
+/// Return true only for changes that need to become visible.
+fn poll_background(ed: &mut Editor) -> bool {
+    let finished = ed.poll_job();
+    let update_changed = ed.updater.tick(crate::updates::now_secs());
+    let had_error = ed.autosaver.last_error.is_some();
+    ed.tick_autosave();
+    finished || update_changed || had_error != ed.autosaver.last_error.is_some()
+}
+
 impl ApplicationHandler for App {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.editor.force_autosave();
@@ -2155,7 +2187,11 @@ impl ApplicationHandler for App {
     }
 
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+        // The bridge inbox and maintenance deadlines wake the CPU. An
+        // empty poll needs no GPU work. Interactive previews still advance
+        // in redraw, and about_to_wait handles UI deadlines and real links.
         if matches!(cause, StartCause::ResumeTimeReached { .. })
+            && (poll_background(&mut self.editor) || self.editor.deform_busy() || self.editor.scene_stamp_busy())
             && let Some(g) = &self.gfx
         {
             g.window.request_redraw();
@@ -2177,7 +2213,13 @@ impl ApplicationHandler for App {
         // path, in a single burst. Import them together once that burst
         // has been delivered, instead of one undo step per file.
         self.flush_dropped_files();
+        let connected = self.editor.agent_connected;
         self.sync_agent();
+        if connected != self.editor.agent_connected
+            && let Some(g) = &self.gfx
+        {
+            g.window.request_redraw();
+        }
         self.poll_agent();
         self.poll_plugin();
         self.poll_dialog();
@@ -2919,6 +2961,49 @@ mod tests {
     use winit::dpi::PhysicalSize;
     use winit::event::ElementState::{Pressed, Released};
     use winit::keyboard::{KeyCode, PhysicalKey};
+
+    #[test]
+    fn idle_polls_autosave_without_redrawing_empty_or_populated_scenes() {
+        let mut ed = super::Editor::for_tests();
+        ed.updater.mode = crate::settings::UpdateMode::Off;
+        ed.new_tab("empty");
+        assert!(ed.scene.pieces.is_empty());
+        assert!(!super::poll_background(&mut ed));
+
+        let dir = std::env::temp_dir().join(format!("oxy-idle-save-{}", std::process::id()));
+        ed.autosaver = oxy_doc::autosave::Autosaver::new(Some(dir.clone()), Duration::ZERO);
+        ed.add_primitive("cube");
+        let path = ed.autosaver.path_for(ed.documents[ed.active_document].id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ed.autosaver.last_success.is_none() {
+            assert!(!super::poll_background(&mut ed));
+            assert!(Instant::now() < deadline, "autosave never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let saved = oxy_doc::format::load(&path).unwrap();
+        assert_eq!(saved.pieces.len(), 1);
+        assert_eq!(saved.pieces[0].mesh.triangles.len(), ed.scene.active().mesh.triangle_count());
+        assert!(!super::poll_background(&mut ed));
+        ed.autosaver.finish();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn idle_poll_applies_a_background_job_and_requests_one_frame() {
+        let mut ed = super::Editor::for_tests();
+        ed.updater.mode = crate::settings::UpdateMode::Off;
+        let triangles = ed.scene.active().mesh.triangle_count();
+        ed.subdivide_background(false);
+        assert!(ed.job.is_some());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !super::poll_background(&mut ed) {
+            assert!(Instant::now() < deadline, "subdivision never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ed.job.is_none());
+        assert_eq!(ed.scene.active().mesh.triangle_count(), triangles * 4);
+        assert!(!super::poll_background(&mut ed));
+    }
 
     #[test]
     fn windows_compatibility_matches_the_reported_adapter_and_respects_an_override() {
