@@ -4,6 +4,8 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [5.6.1] - 2026-12-22
+
 ### Added
 
 - **Listen for Blender sends** in Preferences > General lets you turn background inbox checks off and back on without restarting.

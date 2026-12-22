@@ -15,7 +15,7 @@
 
 
 <p align="center">
-  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.6.0"><b>Download</b></a> ·
+  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.6.1"><b>Download</b></a> ·
   <a href="https://github.com/crisprintsstuff/OxyBrush/wiki"><b>Wiki & Docs</b></a> ·
   <a href="https://discord.gg/Vfm7Km7xvG"><b>Discord</b></a> ·
   <a href="docs/TESTING_GUIDE.md">Testing guide</a> ·
@@ -41,7 +41,7 @@
 
 OxyBrush is a free, open-source sculpting app for concept artists, character artists, miniature and 3D-print makers, and students. You shape 3D models like digital clay. The model fills the screen, tools show up when you call for them, and brushes respond immediately, even on dense meshes.
 
-> **OxyBrush 5.6.0** · Edit and save Live Boolean stacks, arrange Custom menus and toolbar pins, and try the Stable browser preview. [Release notes](docs/releases/v5.6.0.md)
+> **OxyBrush 5.6.1** · Reduce idle viewport redraws and turn background listening for Blender sends on or off in Preferences. [Release notes](docs/releases/v5.6.1.md)
 
 **Highlights**
 
@@ -57,7 +57,7 @@ OxyBrush is a free, open-source sculpting app for concept artists, character art
 
 ## Download and install
 
-Get **[OxyBrush v5.6.0](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.6.0)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
+Get **[OxyBrush v5.6.1](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.6.1)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
 
 | Platform | File | How |
 |---|---|---|
@@ -126,7 +126,7 @@ Testers are the most useful contribution right now, especially with **pen tablet
 
 ## Browser preview
 
-Use the [hosted OxyBrush Beta preview](https://crisprintsstuff.github.io/OxyBrush-Beta/) to try sculpting in a browser. Download `OxyBrush-5.6.0-web-wasm.zip` from [Releases](https://github.com/crisprintsstuff/OxyBrush/releases) to host the matching Stable preview. Unzip the archive and run `python3 -m http.server 8000` from the extracted folder, then open `http://localhost:8000` in a browser with WebGL 2. Projects and strokes run locally. See the [browser preview guide](docs/rfcs/0077-browser-sculpt-preview.md) for supported operations and file limits.
+Use the [hosted OxyBrush Beta preview](https://crisprintsstuff.github.io/OxyBrush-Beta/) to try sculpting in a browser. Download `OxyBrush-5.6.1-web-wasm.zip` from [Releases](https://github.com/crisprintsstuff/OxyBrush/releases) to host the matching Stable preview. Unzip the archive and run `python3 -m http.server 8000` from the extracted folder, then open `http://localhost:8000` in a browser with WebGL 2. Projects and strokes run locally. See the [browser preview guide](docs/rfcs/0077-browser-sculpt-preview.md) for supported operations and file limits.
 
 ## Features
 
@@ -306,7 +306,7 @@ Full plan and status: **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 | 0 | Foundations: workspace, CI, renderer, mesh core | ✅ |
 | 1 | Sculpt core: brushes, symmetry, undo, pressure | ✅ (tablet pressure still being verified) |
 | 2 | Pieces, voxel remesh, decimation, face groups, `.oxb` projects, autosave | ✅ first pass |
-| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v5.6.0 |
+| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v5.6.1 |
 | 3 | **Sculpting depth and iPad:** stabilizer & stroke types ✅, masking/selection ✅, alphas ✅, more brushes & Kelvinlets ✅, subdivision levels ✅, rebuild lower level ✅, touch layout ✅, performance first pass ✅ · 10M-triangle performance, iPad app with Apple Pencil ⏳ | 🚧 |
 | 4 | Workflow: dynamic topology (first version ✅), vertex color ✅, symmetrize ✅, retopology ✅, posing ✅, deform window ✅, wireframe & lights ✅, themes ✅, command palette ✅, keymap editor ✅, plugins ✅, local AI agent (MCP) ✅, sculpt and paint layers ✅ | 🚧 |
 | 5 | Hardening → **1.0** | ⏳ |
