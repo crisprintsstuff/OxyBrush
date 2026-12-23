@@ -205,6 +205,24 @@ Each of these is something we couldn't check without you:
 
 ## 4. Reporting
 
+For performance issues, reproduce the slowdown and choose **Help > Copy
+performance report**. Wait for the copied message, paste into a text editor
+and review before sharing. The command copies locally and omits project
+paths, mesh names and geometry. It includes system and GPU details, mesh
+counts, brush settings and the last tracked operation in the current tab.
+Opening and duplication times exclude subsequent viewport uploads.
+
+Viewport buffer totals cover cached mesh vertex, index, wire, face-color
+and uniform buffers. They exclude textures and staging allocations.
+Process memory is collected in the background and may be unavailable.
+
+For navigation issues, run `oxybrush --profile-navigation`, orbit or zoom,
+then copy the report. The 95th percentile covers CPU redraw through present
+for up to 512 camera changes in the current view. This measures CPU time,
+including any waits during redraw. Idle frames are excluded. A change of
+mesh, tab, pane or viewport size starts a fresh sample. A GPU allocator
+snapshot is included when the graphics backend exposes it.
+
 - **Bugs:** in the app, **Help > Report a bug…** opens a GitHub issue form with your version, OS and GPU filled in. Please include steps to reproduce and attach the log file (**Help > Open log folder**; after a crash use `oxybrush.previous.log`).
 - **Impressions:** **Help > Send feedback…** — what felt good, what was frustrating, what you missed.
 - Don't attach files you don't have the right to share (and never ZBrush or other proprietary project files).

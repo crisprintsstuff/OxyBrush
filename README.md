@@ -120,6 +120,8 @@ OxyBrush remembers your window, layout, arrangement, brush order, theme, materia
 
 Testers are the most useful contribution right now, especially with **pen tablets**, **varied GPUs** and **3D printing workflows**.
 
+For slow sculpts, reproduce the slowdown and choose **Help > Copy performance report**. Launch with `--profile-navigation` to include navigation timings. Review the clipboard contents before sharing.
+
 1. Follow the [testing guide](docs/TESTING_GUIDE.md) (about 20 minutes).
 2. Report problems with **Help > Report a bug…** in the app. It opens a GitHub issue form with your version, OS and GPU filled in. Attach the log from **Help > Open log folder**.
 3. See what's coming in [Coming next](docs/PLANNED_FEATURES.md) and tell us what you'd want first.

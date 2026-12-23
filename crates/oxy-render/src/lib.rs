@@ -7,6 +7,7 @@
 //! (hidden triangles are left out of the index buffer).
 
 mod camera;
+pub mod diagnostics;
 mod glass;
 use oxy_mesh::hard_edges;
 pub mod lighting;
@@ -498,6 +499,8 @@ struct GpuPartition {
 }
 
 struct GpuMesh {
+    // All partitions bind slices of this one allocation.
+    face_color_bytes: u64,
     vertices: wgpu::Buffer,
     partitions: Vec<GpuPartition>,
     total_index_count: u32,
@@ -650,7 +653,30 @@ pub fn group_color(group: u32) -> u32 {
     (r * 255.0) as u32 | ((g * 255.0) as u32) << 8 | ((b * 255.0) as u32) << 16 | 0xff << 24
 }
 
+/// Live mesh buffer allocations, excluding textures, staging and driver storage.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct MeshBufferProfile {
+    pub meshes: usize,
+    pub bytes: u64,
+    pub largest: u64,
+}
+
 impl ViewportRenderer {
+    /// Stable stores one vertex, line, face color and uniform buffer per
+    /// cached mesh, plus an index buffer per draw partition.
+    pub fn mesh_buffer_profile(&self) -> MeshBufferProfile {
+        let mut profile = MeshBufferProfile { meshes: self.meshes.len(), ..Default::default() };
+        for mesh in self.meshes.values() {
+            let shared =
+                [mesh.vertices.size(), mesh.line_indices.size(), mesh.face_color_bytes, mesh.piece_uniforms.size()];
+            for size in shared.into_iter().chain(mesh.partitions.iter().map(|p| p.indices.size())) {
+                profile.bytes += size;
+                profile.largest = profile.largest.max(size);
+            }
+        }
+        profile
+    }
+
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, color_format: wgpu::TextureFormat) -> Self {
         let exact_face_colors = device.features().contains(wgpu::Features::PRIMITIVE_INDEX);
         let src = include_str!("shader.wgsl");
@@ -1537,6 +1563,7 @@ impl ViewportRenderer {
             self.meshes.insert(
                 id,
                 GpuMesh {
+                    face_color_bytes: faces.size(),
                     vertices,
                     partitions,
                     total_index_count: index_count,

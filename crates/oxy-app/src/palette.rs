@@ -671,6 +671,9 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
         cmd(ed, Cmd::SubdivideOnce, "subdivide single mesh divide resolution no levels", |e| {
             e.subdivide(e.subdivision_smooth)
         }),
+        cmd(ed, Cmd::CopyPerformanceReport, "help diagnostics memory ram vram GPU dense mesh benchmark", |e| {
+            e.copy_performance_report = true;
+        }),
         cmd(ed, Cmd::Palette, "commands search find run", |e| e.palette = Some(Palette::new(PaletteMode::Everything))),
         cmd(ed, Cmd::FindBrush, "brush pick search find", |e| e.palette = Some(Palette::new(PaletteMode::Brushes))),
         cmd(ed, Cmd::ResetCurrentBrush, "restore factory brush defaults", Editor::reset_current_brush),

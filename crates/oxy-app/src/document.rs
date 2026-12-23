@@ -46,6 +46,7 @@ pub struct Document {
     // Scene & History
     pub scene: Scene,
     pub history: History,
+    pub(crate) performance_operation: Option<crate::performance_report::Operation>,
     pub(crate) import_findings: Vec<ImportFinding>,
     pub(crate) show_import_inspection: bool,
     pub living: Living,
@@ -323,6 +324,7 @@ impl Document {
             autosave_path: None,
             scene,
             history: History::default(),
+            performance_operation: None,
             import_findings: Vec::new(),
             show_import_inspection: false,
             living: Living::new(),

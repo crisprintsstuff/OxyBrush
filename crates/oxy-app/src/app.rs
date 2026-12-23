@@ -30,6 +30,7 @@ struct Gfx {
 /// Options for automated runs (CI screenshots, demos).
 #[derive(Default)]
 pub struct AutoRun {
+    pub profile_navigation: bool,
     /// Write a PNG of the window to this path, then exit.
     pub screenshot: Option<PathBuf>,
     /// Perform a few scripted strokes first.
@@ -108,6 +109,8 @@ pub struct App {
     shot_reply: Option<std::sync::mpsc::Sender<oxy_mcp::ToolResult>>,
     screenshot_request: Option<crate::snapshot::Request>,
     screenshot_result: Option<std::sync::mpsc::Receiver<String>>,
+    performance_report: Option<std::sync::mpsc::Receiver<String>>,
+    navigation_timing: Option<crate::performance_report::Navigation>,
     /// Running Python plugin process.
     plugin_process: Option<crate::plugins::PluginProcess>,
     /// The running Python plugin's own MCP listener (not the agent's).
@@ -295,6 +298,7 @@ impl App {
             last_frame: Instant::now(),
             initial_files,
             pending_session,
+            navigation_timing: (auto.profile_navigation && auto.screenshot.is_none()).then(Default::default),
             auto,
             frames: 0,
             saved_settings: settings,
@@ -309,6 +313,7 @@ impl App {
             shot_reply: None,
             screenshot_request: None,
             screenshot_result: None,
+            performance_report: None,
             plugin_process: None,
             plugin_inbox: None,
             egui_repaint_at: None,
@@ -810,6 +815,15 @@ impl App {
             }
         }
         let to_free: Vec<egui::TextureId> = textures.free.drain().collect();
+        crate::performance_report::update_copy(
+            &self.egui_ctx,
+            ed,
+            &g.viewport,
+            &g.device,
+            self.navigation_timing.as_ref(),
+            &mut self.performance_report,
+            &mut out.platform_output,
+        );
         g.egui_state.handle_platform_output(&g.window, out.platform_output);
         let ppp = out.pixels_per_point;
         ed.pixels_per_point = ppp;
@@ -1344,6 +1358,9 @@ impl App {
         }
         g.window.pre_present_notify();
         g.queue.present(frame);
+        if let Some(timing) = &mut self.navigation_timing {
+            timing.presented(ed, now.elapsed());
+        }
         let export = export.and_then(|request| {
             if scatter_pending
                 && matches!(&request.source, Source::Camera { document, .. } if *document == ed.id)

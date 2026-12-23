@@ -1739,6 +1739,7 @@ pub struct Editor {
     pub(crate) agent_sources: Vec<PathBuf>,
     /// Machine details for bug reports (filled in by the app layer).
     pub system_info: crate::support::SystemInfo,
+    pub(crate) copy_performance_report: bool,
     /// When true, mouse moves while stroking only queue the latest position;
     /// [`flush_stroke`](Self::flush_stroke) applies it once per frame before drawing.
     pub coalesce_strokes: bool,
@@ -2058,6 +2059,7 @@ impl Default for Editor {
             agent_sources: Vec::new(),
             quit_now: false,
             system_info: Default::default(),
+            copy_performance_report: false,
             coalesce_strokes: false,
             dab_budget_ms: 0.0,
             theme: crate::settings::ThemePreset::Graphite,
@@ -3640,8 +3642,11 @@ impl Editor {
             }
         }
         // Orbit around where the stroke ended, if it changed anything.
-        if self.history.revision() != before && end.is_some() {
-            self.orbit_pivot = end;
+        if self.history.revision() != before {
+            self.performance_operation = Some(crate::performance_report::Operation::Stroke);
+            if end.is_some() {
+                self.orbit_pivot = end;
+            }
         }
         // Remember the stroke's path and recipe, so Edit > Last stroke can
         // reopen or replay it.
@@ -4929,6 +4934,7 @@ impl Editor {
         self.snap_orbit = None;
         self.dyntopo_step(None, true);
         match std::mem::replace(&mut self.drag, Drag::None) {
+            Drag::Orbit => self.performance_operation = Some(crate::performance_report::Operation::Orbit),
             Drag::Stroke { mut stroke, dyn_topo, hold, .. } => {
                 self.finish_stroke_dab(&mut stroke);
                 let recipe = stroke.take_recipe();
@@ -5908,6 +5914,7 @@ impl Editor {
         let doc = &mut self.documents[self.active_document];
         let result = doc.history.undo_piece(&mut doc.scene, id);
         if let Ok(Some(l)) = &result {
+            self.performance_operation = Some(crate::performance_report::Operation::Undo);
             self.living_after_undo_redo();
             self.poly_after_history(true, l);
             self.retopo_after_history();
@@ -5939,6 +5946,7 @@ impl Editor {
         let doc = &mut self.documents[self.active_document];
         let result = doc.history.redo_piece(&mut doc.scene, id);
         if let Ok(Some(l)) = &result {
+            self.performance_operation = Some(crate::performance_report::Operation::Redo);
             self.living_after_undo_redo();
             self.poly_after_history(false, l);
             self.retopo_after_history();
@@ -5988,6 +5996,7 @@ impl Editor {
         let doc = &mut self.documents[self.active_document];
         let result = doc.history.undo(&mut doc.scene);
         if let Some(l) = &result {
+            self.performance_operation = Some(crate::performance_report::Operation::Undo);
             self.living_after_undo_redo();
             self.poly_after_history(true, l);
             self.retopo_after_history();
@@ -6008,6 +6017,7 @@ impl Editor {
         let doc = &mut self.documents[self.active_document];
         let result = doc.history.redo(&mut doc.scene);
         if let Some(l) = &result {
+            self.performance_operation = Some(crate::performance_report::Operation::Redo);
             self.living_after_undo_redo();
             self.poly_after_history(false, l);
             self.retopo_after_history();
@@ -6091,6 +6101,7 @@ impl Editor {
         self.oxymorph = None;
         self.measure = None;
         self.scene = scene;
+        self.performance_operation = None;
         crate::live_boolean_ui::restore(self);
         if comparison {
             self.apply_pane_canvas();
@@ -6780,6 +6791,7 @@ impl Editor {
     /// Open the project at `path`; false (with a status message) if it
     /// couldn't be read, leaving the document as it was.
     fn open_project_now(&mut self, path: &Path) -> bool {
+        let started = std::time::Instant::now();
         let mut alphas = Vec::new();
         let mut morph = None;
         let mut viewport = None;
@@ -6805,6 +6817,7 @@ impl Editor {
                 if !restored {
                     self.status.push_str(". The saved OxyMorph mix did not match its source meshes");
                 }
+                self.performance_operation = Some(crate::performance_report::Operation::Open(started.elapsed()));
                 true
             }
             Ok(None) => {
@@ -7732,6 +7745,7 @@ impl Editor {
     }
 
     pub fn duplicate_active(&mut self, mirror_axis: Option<Axis>) {
+        let started = std::time::Instant::now();
         if !self.need_piece() {
             return;
         }
@@ -7776,6 +7790,10 @@ impl Editor {
             if reflection.is_some() { "Mirror duplicate" } else { "Duplicate" },
         );
         self.status = format!("Created {name}");
+        self.performance_operation = Some(crate::performance_report::Operation::Duplicate {
+            elapsed: started.elapsed(),
+            mirrored: reflection.is_some(),
+        });
     }
 
     /// Turn a drawn path (physical px) into an editable curve stroke on the
