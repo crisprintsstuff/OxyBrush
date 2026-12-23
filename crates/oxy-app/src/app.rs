@@ -143,7 +143,7 @@ enum DialogReply {
     ExportBrush { preset: oxy_sculpt::BrushPreset, path: Option<PathBuf> },
     ImportKeymap(Option<PathBuf>),
     ExportKeymap(Option<PathBuf>),
-    ImportLayout(Option<PathBuf>),
+    ImportLayout { profile: String, path: Option<PathBuf> },
     ExportLayout { path: Option<PathBuf>, text: String },
     Export(Option<PathBuf>),
     ExportMorph { doc_id: u64, path: Option<PathBuf> },
@@ -1697,7 +1697,8 @@ impl App {
                     dialog = dialog.set_parent(&g.window);
                 }
                 if action == UiAction::ImportLayout {
-                    self.spawn_dialog(dialog.pick_file(), DialogReply::ImportLayout);
+                    let profile = ed.profiles.active().to_owned();
+                    self.spawn_dialog(dialog.pick_file(), move |path| DialogReply::ImportLayout { profile, path });
                 } else {
                     let text = crate::custom_layout::export(ed);
                     self.spawn_dialog(dialog.set_file_name("oxybrush.oxlayout").save_file(), move |path| {
@@ -1902,7 +1903,10 @@ impl App {
                         Err(e) => format!("Could not export: {e}"),
                     };
                 }
-                DialogReply::ImportLayout(Some(path)) => {
+                DialogReply::ImportLayout { profile, path: Some(_) } if profile != self.editor.profiles.active() => {
+                    self.editor.status = "Workspace profile changed. Import again to use the current profile.".into();
+                }
+                DialogReply::ImportLayout { path: Some(path), .. } => {
                     self.editor.status = match crate::custom_layout::read_file(&path) {
                         Ok(text) => match crate::custom_layout::import(&mut self.editor, &text) {
                             Ok(()) => format!("Imported layout from {}", path.display()),

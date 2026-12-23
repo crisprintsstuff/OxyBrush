@@ -70,6 +70,7 @@ mod updates;
 mod viewport_image;
 mod wasm_plugins;
 mod widgets;
+mod workspace_profiles;
 
 use std::path::PathBuf;
 

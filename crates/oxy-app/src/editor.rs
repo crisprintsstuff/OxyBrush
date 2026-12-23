@@ -1580,6 +1580,7 @@ pub struct Editor {
     pub panels: crate::settings::PanelSide,
     pub menu_docks: crate::menu_dock::MenuDocks,
     pub(crate) custom_layout: crate::custom_layout::CustomLayout,
+    pub(crate) profiles: crate::workspace_profiles::Profiles,
     pub(crate) show_custom_menus: bool,
     pub(crate) custom_menu_key_capture: Option<crate::custom_menus::ShortcutCapture>,
     pub(crate) open_custom_menu: Option<crate::custom_menus::OpenMenu>,
@@ -1967,6 +1968,7 @@ impl Default for Editor {
             panels: Default::default(),
             menu_docks: Default::default(),
             custom_layout: Default::default(),
+            profiles: Default::default(),
             show_custom_menus: false,
             custom_menu_key_capture: None,
             open_custom_menu: None,
@@ -2413,6 +2415,7 @@ impl Editor {
             panels: self.panels,
             menu_docks: self.menu_docks,
             custom_layout: self.custom_layout.clone(),
+            profiles: self.profiles.clone(),
             quick_bar: self.quick_bar,
             brush_order: self.brush_order.clone(),
             favorite_brushes: self.favorite_brushes.clone(),
@@ -2753,6 +2756,7 @@ impl Editor {
         self.panels = s.panels;
         self.menu_docks = s.menu_docks;
         self.custom_layout = s.custom_layout.clone();
+        self.profiles = s.profiles.clone();
         self.quick_bar = s.quick_bar;
         self.brush_order = s.brush_order.clone();
         self.favorite_brushes = s.favorite_brushes.clone();
@@ -12580,6 +12584,33 @@ mod tests {
         e.set_split(crate::split_view::SplitLayout::Off);
         assert!(!e.split.is_split());
         assert_eq!(e.canvas, e.canvas_full);
+    }
+
+    #[test]
+    fn editor_restores_beta_slider_docks_and_legacy_grouped_layouts() {
+        use crate::custom_layout::{Control::*, Dock::*, export, import};
+        let mut ed = Editor::for_tests();
+        let legacy = export(&ed);
+        assert!(legacy.starts_with("# OxyBrush desktop layout 1"));
+        let beta = "# OxyBrush workspace layout 4\nBrush strength|Left|open\nBrush size|Left|open\nFocal shift|Bottom|closed\n[]\n[\"Undo\"]\n";
+        import(&mut ed, beta).unwrap();
+        let text = export(&ed);
+        assert!(text.starts_with("# OxyBrush desktop layout 2"));
+        let mut restored = Editor::for_tests();
+        restored.apply_settings(&crate::settings::Settings::from_text(&ed.settings().to_text()));
+        assert_eq!(export(&restored), text);
+        assert_eq!(restored.custom_layout.sliders.controls(Left).collect::<Vec<_>>(), [Strength, Size]);
+        assert_eq!(restored.custom_layout.sliders.dock(FocalShift), None);
+        for bad in [
+            text.replace("Strength", "Size"),
+            text.replace("Left", "Unknown"),
+            beta.replace("Focal shift", "Brush size"),
+        ] {
+            assert!(import(&mut restored, &bad).is_err());
+            assert_eq!(export(&restored), text);
+        }
+        import(&mut restored, &legacy).unwrap();
+        assert_eq!(export(&restored), legacy);
     }
 
     #[test]

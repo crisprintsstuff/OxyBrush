@@ -44,7 +44,9 @@ Every shortcut and the mouse buttons can be changed in Settings > Keymap, includ
         body: "Open Custom > Edit custom menus… to create a menu or a submenu. Expand Menu contents and search Add command… to fill it.\n\n\
 - Use Set shortcut… to open the menu at the pointer. Choose a key that is free in your command and brush shortcuts.\n\
 - Expand Toolbar to pin commands below the project tabs. Use the arrows to reorder them or drag a command between a menu and the toolbar.\n\
-- Export layout… saves the current desktop arrangement, custom menus, shortcuts and pins to an .oxlayout file. Import layout… switches to a saved profile. Beta version 2 and 3 profiles bring over menus and their keys. Version 3 also brings over pins.",
+- Drag the Size, Strength or Focal shift label to an edge or onto a docked slider label. Right-click to move a slider or return it to the quick bar.\n\
+- Choose Custom > Workspace profiles… to save a copy, rename, delete or switch. Edits stay with the active profile between sessions.\n\
+- Export layout… saves the active arrangement, slider docks, custom menus, menu shortcuts and pins in an .oxlayout file. Import layout… replaces the current arrangement. Beta version 2 supplies menus and keys, version 3 adds pins, and version 4 adds slider placement.",
     },
     Topic {
         title: "Sculpting basics",
