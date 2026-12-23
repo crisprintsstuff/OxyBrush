@@ -963,6 +963,22 @@ impl App {
             })
             .collect();
         let slot_of = |id: u64| slot_map.get(&id).copied().unwrap_or(0);
+        let color_preview = ed.matcap_color_preview;
+        let scene_color = crate::matcap_color_ui::linear_color(
+            color_preview.filter(|(target, _)| target.is_none()).map_or(ed.scene.matcap_color, |(_, color)| color),
+        );
+        let mut draw_colors: std::collections::HashMap<_, _> = ed
+            .scene
+            .pieces
+            .iter()
+            .filter_map(|piece| {
+                let color = color_preview
+                    .filter(|(target, _)| *target == Some(piece.id))
+                    .map(|(_, color)| color)
+                    .or(piece.matcap_color)?;
+                Some((piece.id, crate::matcap_color_ui::linear_color(color)))
+            })
+            .collect();
         let mix_slot = morph_material
             .as_ref()
             .and_then(|key| slots.iter().position(|s| s.as_ref() == Some(key)))
@@ -1017,6 +1033,11 @@ impl App {
             {
                 let material = slot_of(p.id);
                 let shown = if proxied.contains(&p.id) { proxy_id(p.id) } else { p.id };
+                if shown != p.id
+                    && let Some(&color) = draw_colors.get(&p.id)
+                {
+                    draw_colors.insert(shown, color);
+                }
                 items.push(oxy_render::DrawItem {
                     id: shown,
                     active: p.id == active,
@@ -1067,6 +1088,9 @@ impl App {
                 self.instance_uploaded.insert(d.key, d.generation);
             }
             let strand_host = crate::fur::strand_host(d.source);
+            if let Some(&color) = strand_host.and_then(|host| draw_colors.get(&host)) {
+                draw_colors.insert(d.source, color);
+            }
             items.push(oxy_render::DrawItem {
                 id: d.source,
                 active: d.host == active,
@@ -1116,6 +1140,9 @@ impl App {
             g.viewport.sync(&g.device, &g.queue, preview_id, preview, hard_edge_angle, preview_wire);
             // A piece shown in place (a curve stroke) keeps its material.
             let material = if single_mix { mix_slot } else { curve_piece.map_or(0, slot_of) };
+            if !single_mix && let Some(&color) = curve_piece.and_then(|id| draw_colors.get(&id)) {
+                draw_colors.insert(preview_id, color);
+            }
             let item = oxy_render::DrawItem {
                 id: preview_id,
                 active: true,
@@ -1138,6 +1165,7 @@ impl App {
             }
         }
 
+        g.viewport.set_matcap_colors(scene_color, draw_colors);
         ed.sync_poly_overlay(&mut g.viewport, &g.device, poly_preview_draw);
 
         let frame = match g.surface.get_current_texture() {

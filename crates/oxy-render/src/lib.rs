@@ -102,6 +102,7 @@ struct PieceUniforms {
     /// Linear strand colors. Root alpha enables the override.
     fur_root: [f32; 4],
     fur_tip: [f32; 4],
+    matcap_color: [f32; 4],
 }
 
 /// How pieces other than the active one are shown when there are several
@@ -522,6 +523,8 @@ pub struct ViewportRenderer {
     modeling: modeling::ModelingPass,
     /// The same three for instanced items (surface instances), so ordinary
     /// pieces keep their vertex shader exactly as it was.
+    scene_matcap_color: [f32; 4],
+    piece_matcap_colors: HashMap<u64, [f32; 4]>,
     pipeline_instanced: wgpu::RenderPipeline,
     glass_pipeline: wgpu::RenderPipeline,
     glass_pipeline_instanced: wgpu::RenderPipeline,
@@ -1181,6 +1184,8 @@ impl ViewportRenderer {
             pipeline_culled,
             wireframe_pipeline,
             modeling: modeling::ModelingPass::new(device, &background_layout, &wireframe_shader, color_format),
+            scene_matcap_color: [1.0; 4],
+            piece_matcap_colors: HashMap::new(),
             pipeline_instanced,
             glass_pipeline,
             glass_pipeline_instanced,
@@ -1230,6 +1235,12 @@ impl ViewportRenderer {
 
     pub fn set_matcap(&mut self, queue: &wgpu::Queue, preset: MatcapPreset) {
         self.set_matcap_pixels(queue, &matcap::generate(preset, MATCAP_SIZE));
+    }
+
+    /// Set the current frame's Matcap appearance in linear RGB and brightness.
+    pub fn set_matcap_colors(&mut self, scene: [f32; 4], pieces: HashMap<u64, [f32; 4]>) {
+        self.scene_matcap_color = scene;
+        self.piece_matcap_colors = pieces;
     }
 
     /// Use an image as the matcap: `MATCAP_SIZE`² RGBA8 sRGB pixels.
@@ -1918,6 +1929,11 @@ impl ViewportRenderer {
                         glass_surface,
                         fur_root,
                         fur_tip,
+                        matcap_color: self
+                            .piece_matcap_colors
+                            .get(&item.id)
+                            .copied()
+                            .unwrap_or(if item.material == 0 { self.scene_matcap_color } else { [1.0; 4] }),
                     }),
                 );
             }

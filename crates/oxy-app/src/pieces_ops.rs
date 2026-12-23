@@ -24,6 +24,7 @@ pub struct CopiedPiece {
     pub symmetry_center: Option<Vec3>,
     pub symmetry: Option<oxy_sculpt::Symmetry>,
     pub material: Option<String>,
+    pub matcap_color: Option<oxy_doc::viewport::MatcapColor>,
     /// Index in the same clipboard batch when its parent was copied alongside it.
     pub parent_in_batch: Option<usize>,
     pub strokes: Vec<crate::living::LivingStroke>,
@@ -699,6 +700,7 @@ impl Editor {
                     symmetry_center: piece.symmetry_center,
                     symmetry: piece.symmetry,
                     material: piece.material.clone(),
+                    matcap_color: piece.matcap_color,
                     parent_in_batch,
                     strokes,
                     groups,
@@ -746,6 +748,7 @@ impl Editor {
                 symmetry_center: item.symmetry_center,
                 symmetry: item.symmetry,
                 material: item.material.clone(),
+                matcap_color: item.matcap_color,
                 ..Piece::new(name, mesh)
             };
             new_ids.push(piece.id);

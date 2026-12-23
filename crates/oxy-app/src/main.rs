@@ -29,6 +29,7 @@ mod links;
 mod live_boolean_ui;
 mod living;
 mod living_ui;
+mod matcap_color_ui;
 mod matcaps;
 mod menu_dock;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

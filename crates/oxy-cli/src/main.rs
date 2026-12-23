@@ -347,6 +347,7 @@ fn save(pieces: &[Piece], out: &Path, input: &Path, opts: oxy_io::ExportOptions)
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -391,6 +392,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };

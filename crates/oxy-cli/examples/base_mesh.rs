@@ -52,6 +52,7 @@ fn main() {
         cameras: Default::default(),
         viewport: None,
         viewport_appearance: None,
+        matcap_color: Default::default(),
         oxymorph: None,
         live_boolean: None,
     };

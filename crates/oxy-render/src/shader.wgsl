@@ -63,6 +63,7 @@ struct Piece {
     glass_surface: vec4<f32>,
     fur_root: vec4<f32>,
     fur_tip: vec4<f32>,
+    matcap_color: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -440,6 +441,19 @@ fn tone_map(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Keep the texture's luminance detail and ease the tint out of baked highlights.
+fn tint_matcap(cap: vec3<f32>, adjustment: vec4<f32>) -> vec3<f32> {
+    if (all(adjustment == vec4<f32>(1.0))) {
+        return cap;
+    }
+    let lum = dot(cap, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let tint = smoothstep(0.0, 0.9, distance(adjustment.rgb, vec3<f32>(1.0)));
+    let color = mix(cap, adjustment.rgb * lum * (1.0 + 0.55 * tint), tint * (1.0 - smoothstep(0.5, 0.95, lum)));
+    let peak = max(color.r, max(color.g, color.b));
+    let brightness = adjustment.w / (1.0 + peak * max(adjustment.w - 1.0, 0.0));
+    return color * brightness;
+}
+
 // The matcap lit by the lights (RFC 0024): the matcap stays the material,
 // each light brightens it where it shines and its shadows darken it. A
 // surface facing the default key light comes out about as the matcap
@@ -490,6 +504,7 @@ fn fs_main(
     let uv = vec2<f32>(n.x * 0.49 + 0.5, 0.5 - n.y * 0.49);
     // Sampled in uniform control flow either way, then replaced when lit.
     var color = textureSample(matcap_tex, matcap_sampler, uv, i32(piece.material.x + 0.5)).rgb;
+    color = tint_matcap(color, piece.matcap_color);
     if (u.lighting.params.x > 1.5) {
         color = lit_matcap(color, light_sum(n, i.view_pos, i.world_pos, i.world_normal, front, i.clip.xy));
     } else if (u.lighting.params.x > 0.5) {

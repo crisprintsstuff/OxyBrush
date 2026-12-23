@@ -258,6 +258,7 @@ mod tests {
                 curve: None,
                 strokes: None,
                 material: None,
+                matcap_color: None,
                 instancers: Vec::new(),
                 fur: None,
                 fur_colors: None,
@@ -274,6 +275,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -328,6 +330,7 @@ mod tests {
                 curve: None,
                 strokes: None,
                 material: None,
+                matcap_color: None,
                 instancers: Vec::new(),
                 fur: None,
                 fur_colors: None,
@@ -344,6 +347,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -401,6 +405,7 @@ mod tests {
                 curve: None,
                 strokes: None,
                 material: None,
+                matcap_color: None,
                 instancers: Vec::new(),
                 fur: None,
                 fur_colors: None,
@@ -417,6 +422,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };

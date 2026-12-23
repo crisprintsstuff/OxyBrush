@@ -96,6 +96,10 @@ enum Change {
         piece: u64,
         key: Option<String>,
     },
+    MatcapColor {
+        piece: Option<u64>,
+        color: Option<oxy_doc::viewport::MatcapColor>,
+    },
     Symmetry {
         piece: u64,
         value: Option<oxy_mesh::symmetry::Symmetry>,
@@ -185,6 +189,10 @@ pub enum Step {
         piece: u64,
         previous: Option<String>,
     },
+    MatcapColor {
+        piece: Option<u64>,
+        previous: Option<oxy_doc::viewport::MatcapColor>,
+    },
     /// The piece's parent was changed; this is its previous parent id.
     Parent {
         piece: u64,
@@ -217,6 +225,7 @@ impl From<Step> for Change {
             Step::Visible { piece, previous } => Change::Visible { piece, visible: previous },
             Step::Symmetry { piece, previous } => Change::Symmetry { piece, value: previous },
             Step::Material { piece, previous } => Change::Material { piece, key: previous },
+            Step::MatcapColor { piece, previous } => Change::MatcapColor { piece, color: previous },
             Step::Reordered { from, to } => Change::Reorder { from: to, to: from },
             Step::Parent { piece, previous } => Change::Parent { piece, parent: previous },
             Step::Link { piece, previous } => Change::Link { piece, link: previous },
@@ -294,6 +303,7 @@ impl Change {
             | Change::Parent { piece, .. }
             | Change::Link { piece, .. }
             | Change::Cage { piece, .. } => Some(*piece),
+            Change::MatcapColor { piece, .. } => *piece,
             Change::Piece { .. }
             | Change::Reorder { .. }
             | Change::References(_)
@@ -325,6 +335,7 @@ impl Change {
             | Change::Parent { piece, .. }
             | Change::Link { piece, .. }
             | Change::Cage { piece, .. } => *piece == id,
+            Change::MatcapColor { piece, .. } => *piece == Some(id),
             Change::Piece { piece, .. } => piece.as_ref().is_some_and(|p| p.id == id),
             Change::Reorder { .. } => true,
             Change::References(_) | Change::Cameras(_) | Change::LiveBoolean(_) => false,
@@ -359,6 +370,7 @@ impl Change {
             }
             Change::Visible { .. } | Change::Reorder { .. } | Change::Parent { .. } => 16,
             Change::Symmetry { .. } => 16,
+            Change::MatcapColor { .. } => 24,
             Change::Material { key, .. } => 32 + key.as_ref().map_or(0, String::capacity),
             Change::Link { .. } => 80,
             Change::Piece { piece, .. } => piece.as_ref().map_or(0, |p| mesh_bytes(&p.mesh)),
@@ -458,6 +470,15 @@ impl Change {
                 let p = scene.get_mut(*piece)?;
                 std::mem::swap(&mut p.material, key);
                 Some(*piece)
+            }
+            Change::MatcapColor { piece, color } => {
+                if let Some(id) = *piece {
+                    std::mem::swap(&mut scene.get_mut(id)?.matcap_color, color);
+                    Some(id)
+                } else {
+                    *color = Some(std::mem::replace(&mut scene.matcap_color, color.unwrap_or_default()));
+                    None
+                }
             }
             Change::Parent { piece, parent } => {
                 let p = scene.get_mut(*piece)?;
