@@ -15,6 +15,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 - Dock Size, Strength and Focal shift independently. Save and switch named workspace profiles from Custom, or transfer the current arrangement with layout export and import.
 - **Named brush shelves** let you switch between ordered sets of brushes and saved presets. Your shelves and active selection return on restart.
 
+### Changed
+
+- **Mesh > Project detail** and **Project onto…** preserve subdivision levels. Coarser levels stay in place and finer levels keep their sculpted detail. Undo restores the whole stack in one step.
+
 ## [5.6.1] - 2026-12-22
 
 ### Added
