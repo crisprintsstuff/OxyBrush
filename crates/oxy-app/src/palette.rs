@@ -228,6 +228,12 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
             "deformation bend twist taper skew inflate polish relax noise spherize squeeze flatten sag",
             |e| e.show_deform = true,
         ),
+        cmd(
+            ed,
+            Cmd::Measure,
+            "tools measure ruler caliper distance angle length units dimension",
+            crate::measure_ui::open,
+        ),
         cmd(ed, Cmd::ClothFilter, "cloth simulation fabric drape gravity collision garment", Editor::cloth_open),
         cmd(ed, Cmd::ClothBrush, "cloth fabric pull folds wrinkles", Editor::cloth_toggle_brush),
         cmd(ed, Cmd::DenseCloth, "cloth mesh limit dense 24000 250000 triangles", Editor::cloth_toggle_dense),
@@ -1000,6 +1006,17 @@ mod tests {
         assert_eq!(ranked(brushes.clone(), "cs")[0].label, "Clay Strips");
         assert_eq!(ranked(brushes.clone(), "sm")[0].label, "Smooth");
         assert_eq!(ranked(brushes, "")[0].label, ed.brush_order[0].label());
+    }
+
+    #[test]
+    fn measure_opens_from_the_palette() {
+        let mut ed = Editor::for_tests();
+        for query in ["tools measure", "measure distance", "caliper"] {
+            let result = ranked(entries(&ed, PaletteMode::Everything), query).remove(0);
+            assert_eq!(result.cmd, Some(Cmd::Measure));
+            assert!(run(&mut ed, result.act).is_none());
+            assert!(ed.measure.is_some());
+        }
     }
 
     #[test]

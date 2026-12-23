@@ -368,6 +368,12 @@ Mesh > Decimate… reduces the triangle count while preserving the shape. Enter 
 **Project detail** (Mesh menu or the command palette) projects the active piece onto the other visible pieces, so a clean remesh or cage picks up a high-detail sculpt without changing its triangles. Mesh > Project onto… picks one source piece. Mask the areas you want to hold in place. Enable Mesh > Transfer vertex color to sample paint from the same source surface. Soft masks reduce movement and color transfer. Subdivision levels are removed when the piece changes. Undo restores the piece in one step. Use the Scene Project brush to project a local area.",
     },
     Topic {
+        title: "Measuring in the viewport",
+        keywords: "distance angle vertex snapping scale units millimetres inches",
+        body: "Open Tools > Measure… and click two points on visible pieces for the distance and signed offsets. For an angle, click three points with the corner second. Snap to vertex picks the nearest corner of the triangle you click.\n\n\
+Set the scene scale and units in Preferences. You can orbit, pan, zoom and pick across both split panes. Use Remove last to replace a point or Copy to keep the result. Each tab holds one temporary measurement. Esc closes the tool and clears its points. For the size and volume of a whole piece, use Plugins > Measure.",
+    },
+    Topic {
         title: "Saving, autosave and recovery",
         keywords: "save project oxb autosave crash recover recent files open close revert reload discard",
         body: "Ctrl+S saves the whole scene as an .oxb project (pieces, levels, masks and groups). Each project reopens with its working cameras, split view, lights, materials and shading. Save explicitly to keep a new view even when the scene is unchanged. File > New starts over with a sphere, cube, plane, human base mesh, or an empty scene with no pieces. Saves are atomic: a crash while saving never damages the previous file.\n\n\
