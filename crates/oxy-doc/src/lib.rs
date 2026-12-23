@@ -9,6 +9,7 @@ pub mod autosave;
 pub mod cameras;
 pub mod format;
 pub mod live_boolean;
+pub mod viewport;
 
 use glam::{Mat4, Vec3};
 use oxy_mesh::multires::Multires;
@@ -867,6 +868,8 @@ pub struct SceneData {
     pub cameras: cameras::ShotCameras,
     pub oxymorph: Option<SavedMorph>,
     pub live_boolean: Option<live_boolean::Setup<u32>>,
+    pub viewport: Option<viewport::SavedViewport>,
+    pub viewport_appearance: Option<viewport::SavedAppearance>,
 }
 
 /// An unfinished OxyMorph mix, indexed by the saved pieces and their
@@ -1151,6 +1154,8 @@ impl Scene {
                 .live_boolean
                 .as_ref()
                 .map(|setup| setup.map_pieces(|id| u32::try_from(self.index_of(id)?).ok())),
+            viewport: None,
+            viewport_appearance: None,
         }
     }
 

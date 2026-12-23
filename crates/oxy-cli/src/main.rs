@@ -345,6 +345,8 @@ fn save(pieces: &[Piece], out: &Path, input: &Path, opts: oxy_io::ExportOptions)
             alphas: Vec::new(),
             references: Vec::new(),
             cameras: Default::default(),
+            viewport: None,
+            viewport_appearance: None,
             oxymorph: None,
             live_boolean: None,
         };
@@ -387,6 +389,8 @@ mod tests {
             alphas: Vec::new(),
             references: Vec::new(),
             cameras: Default::default(),
+            viewport: None,
+            viewport_appearance: None,
             oxymorph: None,
             live_boolean: None,
         };
