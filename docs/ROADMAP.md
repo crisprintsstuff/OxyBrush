@@ -29,6 +29,7 @@
 | | |
 |---|---|
 | **Brush defaults** | [RFC 0049](rfcs/0049-custom-brush-shelves.md#brush-defaults) restores one brush or all brushes from the Brush panel and Find Command. |
+| **Performance report** | [Reporting guide](TESTING_GUIDE.md#4-reporting) covers local diagnostics and optional navigation timing. Updated 2026-12-23. |
 | **Viewport Measure** | [RFC 0080](rfcs/0080-viewport-measure.md) adds distance and angle readings, vertex snapping and overlays in both split panes. |
 | **Matcap color** | [RFC 0090](rfcs/0090-matcap-color-selector.md) previews tint and brightness on the scene or active piece and saves applied adjustments with the project. |
 | **Project viewport** | [RFC 0088](rfcs/0088-project-viewport.md) restores the working cameras, split layout, scene Matcap, lights and shading per project on desktop. |
