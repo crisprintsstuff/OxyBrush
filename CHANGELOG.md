@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Desktop projects now restore both working cameras, split layout, divider, active pane, lights, scene Matcap and shading when you reopen an `.oxb` or recover an autosave. Older projects use your viewport preferences.
+
 ## [5.6.1] - 2026-12-22
 
 ### Added
