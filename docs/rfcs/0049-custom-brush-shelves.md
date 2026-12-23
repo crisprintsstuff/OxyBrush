@@ -36,6 +36,19 @@ the “always all brushes in `brush_order`” invariant).
 - Preset tiles on the shelf; hide unused brush kinds.
 - MCP tools for the preset library.
 
+## Brush defaults
+
+**Brush > Reset** and **Find Command** use the same factory defaults as
+a new brush. **Reset Current Brush** resets the selected brush, including
+its pressure overrides and alpha. Size only resets when both per-brush
+settings and per-brush size are on. Shared controls reset for all brushes
+when settings are shared.
+
+**Reset All Brushes…** asks for confirmation before clearing remembered
+adjustments and restoring size, strength, gravity and brush controls in
+each open tab. Neither command changes meshes, saved presets, brush order,
+favorites, workspace profiles or global pen calibration.
+
 ## Naming
 
 | Context | Name |
