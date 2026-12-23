@@ -108,6 +108,8 @@ The first time OxyBrush starts, a welcome window helps you pick a starting shape
 
 ![Brushes in a strip along the bottom, with size and strength centered at the top of the viewport](docs/images/arrange-bottom.png)
 
+Right-click a brush or open the brush picker and choose **Manage brush shelves…**. Create up to 16 named shelves, starting with your favorites. Add and reorder brushes and up to 64 presets per shelf. Use **Favorites + all brushes** to return to the full list. Shelves are shared across workspace profiles and saved in local preferences.
+
 OxyBrush remembers your window, layout, arrangement, brush order, theme, material and other preferences between sessions. Turn on **Remember brush settings between sessions** (Preferences > General) to keep the current brush and every brush's own settings too. With **Settings per brush** on, a brush starts with its own alpha, falloff and stroke defaults the first time you select it. **Lighter inactive pieces** (same place) shows pieces with subdivision levels at a lower level while you work on another, to save memory on big scenes.
 
 ### Working with other apps

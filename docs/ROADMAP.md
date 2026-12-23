@@ -33,6 +33,7 @@
 | **Matcap color** | [RFC 0090](rfcs/0090-matcap-color-selector.md) previews tint and brightness on the scene or active piece and saves applied adjustments with the project. |
 | **Project viewport** | [RFC 0088](rfcs/0088-project-viewport.md) restores the working cameras, split layout, scene Matcap, lights and shading per project on desktop. |
 | **Desktop layouts** | [RFC 0089](rfcs/0089-custom-menus.md) now includes independent brush sliders and named profiles with layout import and export. Updated 2026-12-23. |
+| **Named brush shelves** | [RFC 0049](rfcs/0049-custom-brush-shelves.md#named-shelves) adds saved brush and preset collections to the shelf and picker. Updated 2026-12-23. |
 | **Browser preview** | [RFC 0077](rfcs/0077-browser-sculpt-preview.md) packages the browser sculpt preview alongside Stable desktop releases. |
 | **In development** | [OxyMorph](rfcs/0056-sculpt-variants.md) Beta includes linked A / Mix / B views, paintable pins, projected pairs, paint and material mixing, saving and resuming unfinished mixes, and animated GLB export. OxySpheres quad base mesh supports up to six links per joint for hands and feet ([RFC 0038](rfcs/0038-oxyspheres-quad-base-mesh.md)). |
 | **Latest release** | [v5.6.1](releases/v5.6.1.md) (2026-12-22). |
