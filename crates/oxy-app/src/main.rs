@@ -62,6 +62,7 @@ mod settings;
 mod shot_camera;
 mod snapshot;
 mod split_view;
+mod subdivide_project_ui;
 mod support;
 mod surface_noise_ui;
 mod tips;

@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Mesh > Subdivide and project…** adds one to five finer levels and fits each to the source surface. Check the triangle count, protect areas with a mask and optionally transfer vertex color. Undo restores the previous stack in one step.
 - **Help > Copy performance report** copies local scene, brush, GPU and memory diagnostics. Launch with `--profile-navigation` to include navigation frame timings.
 - **Brush > Reset** restores the current brush or, after confirmation, all brushes across open projects. Saved presets, favorites and pen calibration are kept.
 - **Alpha > Mid Value** sets a neutral gray so Draw and Inflate can raise and carve with the same stamp. Presets and editable strokes remember the value.
