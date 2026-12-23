@@ -70,6 +70,7 @@ pub struct Piece {
     /// The matcap the piece is shown with, if not the scene's: `preset:KEY`
     /// (a built-in matcap) or `custom:NAME` (a matcap the user loaded).
     pub material: Option<String>,
+    pub matcap_color: Option<viewport::MatcapColor>,
     /// Surface instances on this piece (RFC 0022): copies of other pieces
     /// placed on its surface, written as the `INST` section.
     pub instancers: Vec<Instancer>,
@@ -333,6 +334,7 @@ impl Piece {
             curve: None,
             strokes: None,
             material: None,
+            matcap_color: None,
             instancers: Vec::new(),
             fur: None,
             fur_colors: None,
@@ -428,6 +430,7 @@ impl Piece {
                     curve: None,
                     strokes: None,
                     material: self.material.clone(),
+                    matcap_color: self.matcap_color,
                     instancers: Vec::new(),
                     fur: self.fur.clone(),
                     fur_colors: self.fur_colors,
@@ -452,6 +455,7 @@ impl Piece {
                 curve: self.curve.clone(),
                 strokes: None,
                 material: self.material.clone(),
+                matcap_color: self.matcap_color,
                 instancers: Vec::new(),
                 fur: self.fur.clone(),
                 fur_colors: self.fur_colors,
@@ -496,6 +500,7 @@ pub struct PieceData {
     pub strokes: Option<SavedStrokes>,
     /// The `MATL` section: the piece's viewport material key.
     pub material: Option<String>,
+    pub matcap_color: Option<viewport::MatcapColor>,
     /// The `INST` section: surface instances. Filled in by
     /// [`Scene::to_data`], which knows the pieces' places in the list.
     pub instancers: Vec<SavedInstancer>,
@@ -632,6 +637,7 @@ impl PieceData {
             curve: self.curve,
             strokes,
             material: self.material,
+            matcap_color: self.matcap_color,
             instancers: Vec::new(),
             fur,
             fur_colors: self.fur_colors,
@@ -870,6 +876,7 @@ pub struct SceneData {
     pub live_boolean: Option<live_boolean::Setup<u32>>,
     pub viewport: Option<viewport::SavedViewport>,
     pub viewport_appearance: Option<viewport::SavedAppearance>,
+    pub matcap_color: viewport::MatcapColor,
 }
 
 /// An unfinished OxyMorph mix, indexed by the saved pieces and their
@@ -939,6 +946,7 @@ pub struct AlphaData {
 
 pub struct Scene {
     pub pieces: Vec<Piece>,
+    pub matcap_color: viewport::MatcapColor,
     pub references: Vec<ReferenceImage>,
     pub cameras: cameras::ShotCameras,
     active: usize,
@@ -955,6 +963,7 @@ impl Scene {
             cameras: Default::default(),
             live_boolean: None,
             solo_visibility: None,
+            matcap_color: Default::default(),
         }
     }
 
@@ -968,6 +977,7 @@ impl Scene {
             cameras: Default::default(),
             live_boolean: None,
             solo_visibility: None,
+            matcap_color: Default::default(),
         }
     }
 
@@ -1156,6 +1166,7 @@ impl Scene {
                 .map(|setup| setup.map_pieces(|id| u32::try_from(self.index_of(id)?).ok())),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: self.matcap_color,
         }
     }
 
@@ -1165,6 +1176,7 @@ impl Scene {
             return Some(Self {
                 references: data.references,
                 cameras: data.cameras,
+                matcap_color: data.matcap_color,
                 live_boolean: data.live_boolean.map(|setup| setup.map_pieces(|_| None)),
                 ..Self::empty()
             });
@@ -1245,6 +1257,7 @@ impl Scene {
             cameras: Default::default(),
             live_boolean: None,
             solo_visibility: None,
+            matcap_color: Default::default(),
         };
         let mut safe_parents = Vec::new();
         for p in &temp_scene.pieces {
@@ -1269,6 +1282,7 @@ impl Scene {
             cameras: data.cameras,
             live_boolean,
             solo_visibility: None,
+            matcap_color: data.matcap_color,
         })
     }
 }

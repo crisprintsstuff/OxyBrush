@@ -9,6 +9,7 @@
 //! - `META`: UTF-8 `key=value` lines (`app`, `active`).
 //! - `VIEW` (optional): working viewport cameras and split layout.
 //! - `VAPP` (optional): working viewport material, light rig, and shading.
+//! - `MCOL` (optional): scene and piece Matcap tint and brightness.
 //! - `CAMR` (optional): saved presentation cameras. See `encode_cameras`.
 //! - `PLIT` (optional, after `CAMR`): u32 IDs of shots that use viewport lights in Beta Presentation.
 //! - `PIEC`: one piece: `name_len:u32 name:utf8 visible:u8 vcount:u32
@@ -576,6 +577,9 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
     if let Some(viewport) = scene.viewport.filter(|viewport| viewport.valid()) {
         sections.push((*b"VIEW", encode_viewport(viewport)));
     }
+    if let Some(colors) = encode_matcap_colors(scene) {
+        sections.push((*b"MCOL", colors));
+    }
     if let Some(appearance) = scene.viewport_appearance.as_ref().filter(|appearance| appearance.valid()) {
         sections.push((*b"VAPP", encode_viewport_appearance(appearance)));
     }
@@ -741,6 +745,75 @@ fn decode_viewport(raw: &[u8]) -> Result<Option<crate::viewport::SavedViewport>>
     };
     let viewport = SavedViewport { cameras: [read_camera()?, read_camera()?], split, divider, active_pane };
     Ok((r.remaining() == 0 && viewport.valid()).then_some(viewport))
+}
+
+const MATCAP_COLOR_HEADER: usize = 4 + 5 + 4;
+const MATCAP_COLOR_PIECE: usize = 4 + 5;
+
+/// MCOL v1: version, scene RGB and u16 brightness, count, then indexed piece colors.
+fn encode_matcap_colors(scene: &SceneData) -> Option<Vec<u8>> {
+    use crate::viewport::MatcapColor;
+    let scene_color = if scene.matcap_color.valid() { scene.matcap_color } else { MatcapColor::default() };
+    let pieces: Vec<_> = scene
+        .pieces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, piece)| {
+            let color = piece.matcap_color.filter(|color| color.valid())?;
+            Some((index as u32, color))
+        })
+        .collect();
+    if scene_color == MatcapColor::default() && pieces.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(MATCAP_COLOR_HEADER + MATCAP_COLOR_PIECE * pieces.len());
+    let write_color = |out: &mut Vec<u8>, color: MatcapColor| {
+        out.extend_from_slice(&color.tint);
+        out.extend_from_slice(&color.brightness.to_le_bytes());
+    };
+    out.extend_from_slice(&1u32.to_le_bytes());
+    write_color(&mut out, scene_color);
+    out.extend_from_slice(&(pieces.len() as u32).to_le_bytes());
+    for (index, color) in pieces {
+        out.extend_from_slice(&index.to_le_bytes());
+        write_color(&mut out, color);
+    }
+    Some(out)
+}
+
+fn decode_matcap_colors(raw: &[u8], scene: &mut SceneData) -> Result<()> {
+    use crate::viewport::MatcapColor;
+    let read_color = |r: &mut Reader<'_>| -> Result<MatcapColor> {
+        let tint = [r.u8()?, r.u8()?, r.u8()?];
+        let brightness = u16::from_le_bytes([r.u8()?, r.u8()?]);
+        let color = MatcapColor { tint, brightness };
+        if !color.valid() {
+            return Err(Error::Corrupt("invalid Matcap brightness".into()));
+        }
+        Ok(color)
+    };
+    let mut r = Reader { data: raw, pos: 0 };
+    if r.u32()? != 1 {
+        return Err(Error::Corrupt("unsupported Matcap color version".into()));
+    }
+    let scene_color = read_color(&mut r)?;
+    let count = r.u32()? as usize;
+    if count > scene.pieces.len() || r.remaining() != count * MATCAP_COLOR_PIECE {
+        return Err(Error::Corrupt("invalid Matcap color count".into()));
+    }
+    let mut colors = Vec::with_capacity(count);
+    for _ in 0..count {
+        let index = r.u32()? as usize;
+        if index >= scene.pieces.len() || colors.last().is_some_and(|&(last, _)| index <= last) {
+            return Err(Error::Corrupt("invalid Matcap color piece index".into()));
+        }
+        colors.push((index, read_color(&mut r)?));
+    }
+    scene.matcap_color = scene_color;
+    for (index, color) in colors {
+        scene.pieces[index].matcap_color = Some(color);
+    }
+    Ok(())
 }
 
 /// VAPP v1: u32 version and u32 display flags, followed by the colors,
@@ -1203,6 +1276,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
     let mut reference_bytes = 0;
     let mut rotation_target = None;
     let mut live_boolean = None;
+    let mut has_matcap_colors = false;
     for _ in 0..count {
         let tag: [u8; 4] = r.take(4)?.try_into().expect("4 bytes");
         let target = rotation_target.take();
@@ -1216,7 +1290,15 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let camera_lights = &tag == b"PLIT";
         let viewport = &tag == b"VIEW";
         let viewport_appearance = &tag == b"VAPP";
-        let optional = morph || cameras || fur_colors || camera_lights || boolean || viewport || viewport_appearance;
+        let matcap_colors = &tag == b"MCOL";
+        let optional = morph
+            || cameras
+            || fur_colors
+            || camera_lights
+            || boolean
+            || viewport
+            || viewport_appearance
+            || matcap_colors;
         if !optional && raw_len > MAX_SECTION_BYTES {
             return Err(Error::Corrupt("section too large".into()));
         }
@@ -1230,6 +1312,12 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
             continue;
         }
         if fur_colors && (!matches!(raw_len, 4 | 7) || scene.pieces.is_empty()) {
+            continue;
+        }
+        if matcap_colors
+            && (has_matcap_colors || raw_len > (MATCAP_COLOR_HEADER + MATCAP_COLOR_PIECE * scene.pieces.len()) as u64)
+        {
+            log::warn!("ignoring oversized or repeated Matcap colors");
             continue;
         }
         if viewport_appearance
@@ -1759,6 +1847,10 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
                     }
                 }
             }
+            b"MCOL" => match decode_matcap_colors(&raw, &mut scene) {
+                Ok(()) => has_matcap_colors = true,
+                Err(err) => log::warn!("ignoring Matcap colors: {err}"),
+            },
             b"VAPP" => match decode_viewport_appearance(&raw) {
                 Ok(Some(saved)) => scene.viewport_appearance = Some(saved),
                 _ => log::warn!("ignoring unsupported or damaged viewport appearance"),
@@ -2947,6 +3039,7 @@ fn decode_piece(raw: &[u8]) -> Result<PieceData> {
         curve: None,
         strokes: None,
         material: None,
+        matcap_color: None,
         instancers: Vec::new(),
         fur: None,
         fur_colors: None,
@@ -3570,6 +3663,47 @@ mod tests {
         assert!(decode_viewport(&raw).unwrap().is_none());
     }
 
+    #[test]
+    fn matcap_colors_round_trip_with_the_existing_material_keys() {
+        use crate::viewport::MatcapColor;
+
+        let mut data = sample();
+        data.matcap_color = MatcapColor { tint: [90, 134, 211], brightness: 126 };
+        data.pieces[0].material = Some("preset:jade".into());
+        data.pieces[0].matcap_color = Some(MatcapColor { tint: [204, 64, 92], brightness: 68 });
+        data.pieces[1].matcap_color = Some(MatcapColor::default());
+        let encoded = encode(&data);
+        let decoded = decode(&encoded).unwrap();
+        assert_eq!(decoded.matcap_color, data.matcap_color);
+        for (old, new) in data.pieces.iter().zip(&decoded.pieces) {
+            assert_eq!(new.matcap_color, old.matcap_color);
+            assert_eq!(new.material, old.material);
+        }
+
+        let mut damaged = encoded;
+        let at = damaged.windows(4).rposition(|tag| tag == b"MCOL").unwrap();
+        damaged[at + 20] ^= 1;
+        let mut malformed = encode_matcap_colors(&data).unwrap();
+        // A bad last record must not leave the first override applied.
+        let end = malformed.len();
+        malformed[end - 2..].copy_from_slice(&201u16.to_le_bytes());
+        let mut unchanged = sample();
+        assert!(decode_matcap_colors(&malformed, &mut unchanged).is_err());
+        assert_eq!(unchanged, sample());
+
+        data.matcap_color = MatcapColor::default();
+        for piece in &mut data.pieces {
+            piece.matcap_color = None;
+        }
+        assert_eq!(decode(&damaged).unwrap(), data);
+        assert!(encode_matcap_colors(&data).is_none());
+        let old = encode(&data);
+        let decoded = decode(&old).unwrap();
+        assert_eq!(decoded.matcap_color, MatcapColor::default());
+        assert!(decoded.pieces.iter().all(|piece| piece.matcap_color.is_none()));
+        assert_eq!(decoded.pieces[0].material.as_deref(), Some("preset:jade"));
+    }
+
     fn sample() -> SceneData {
         let mut a = primitives::icosphere(3, 1.0).to_data();
         a.mask = (0..a.positions.len()).map(|i| (i % 7) as f32 / 7.0).collect();
@@ -3592,6 +3726,7 @@ mod tests {
                     curve: None,
                     strokes: None,
                     material: None,
+                    matcap_color: None,
                     instancers: Vec::new(),
                     fur: None,
                     fur_colors: None,
@@ -3615,6 +3750,7 @@ mod tests {
                     curve: None,
                     strokes: None,
                     material: None,
+                    matcap_color: None,
                     instancers: Vec::new(),
                     fur: None,
                     fur_colors: None,
@@ -3632,6 +3768,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         }
@@ -3696,6 +3833,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -3747,6 +3885,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -3783,6 +3922,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -3835,6 +3975,7 @@ mod tests {
                 parts: Vec::new(),
             }),
             material: None,
+            matcap_color: None,
             instancers: Vec::new(),
             fur: None,
             fur_colors: None,
@@ -3853,6 +3994,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -3927,6 +4069,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -3977,6 +4120,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4000,6 +4144,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4124,6 +4269,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4177,6 +4323,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4237,6 +4384,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4269,6 +4417,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4316,6 +4465,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4383,6 +4533,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4409,6 +4560,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4542,6 +4694,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -4582,6 +4735,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4623,6 +4777,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -4668,6 +4823,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -4715,6 +4871,7 @@ mod tests {
                 curve: None,
                 strokes: None,
                 material: None,
+                matcap_color: None,
                 instancers: Vec::new(),
                 fur: None,
                 fur_colors: None,
@@ -4731,6 +4888,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -4752,6 +4910,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };
@@ -4811,6 +4970,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         });
@@ -4969,6 +5129,7 @@ mod tests {
             cameras: Default::default(),
             viewport: None,
             viewport_appearance: None,
+            matcap_color: Default::default(),
             oxymorph: None,
             live_boolean: None,
         };

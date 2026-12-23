@@ -1668,6 +1668,7 @@ pub struct Editor {
     pub custom_matcaps: Vec<crate::matcaps::CustomMatcap>,
     /// Live matcap preview while hovering a material tile or menu item; None when not hovering.
     pub preview_matcap: Option<(MatcapPreset, Option<usize>)>,
+    pub(crate) matcap_color_preview: Option<(Option<u64>, oxy_doc::viewport::MatcapColor)>,
     /// A material being hovered in a picker for the active piece (its key,
     /// see [`Editor::material_key_preset`]); reset every frame.
     pub preview_piece_material: Option<String>,
@@ -2017,6 +2018,7 @@ impl Default for Editor {
             cursor_smooth: None,
             custom_matcaps: Vec::new(),
             preview_matcap: None,
+            matcap_color_preview: None,
             preview_piece_material: None,
             matcap_dir: None,
             request_load_matcap: false,
@@ -7233,13 +7235,33 @@ impl Editor {
         self.custom_matcaps.iter().find(|m| m.name == name).map(|m| Err(m.pixels.clone()))
     }
 
+    pub(crate) fn set_matcap_color(&mut self, target: Option<u64>, color: oxy_doc::viewport::MatcapColor) {
+        if !color.valid() {
+            return;
+        }
+        let previous = if let Some(id) = target {
+            let Some(piece) = self.scene.get_mut(id) else { return };
+            if piece.matcap_color == Some(color) {
+                return;
+            }
+            piece.matcap_color.replace(color)
+        } else {
+            if self.scene.matcap_color == color {
+                return;
+            }
+            Some(std::mem::replace(&mut self.scene.matcap_color, color))
+        };
+        self.history.record("Change Matcap color", Step::MatcapColor { piece: target, previous });
+    }
+
     /// Give the active piece its own material (None: back to the scene's).
     pub fn set_piece_material(&mut self, key: Option<String>) {
         if !self.need_piece() {
             return;
         }
         let piece = self.scene.active_mut();
-        if piece.material == key {
+        let previous_color = if key.is_none() { piece.matcap_color.take() } else { None };
+        if piece.material == key && previous_color.is_none() {
             return;
         }
         let glass = piece.material.as_deref().and_then(oxy_render::GlassMaterial::from_key).is_some()
@@ -7247,7 +7269,15 @@ impl Editor {
         let previous = std::mem::replace(&mut piece.material, key);
         let id = piece.id;
         let name = piece.name.clone();
-        if glass {
+        if previous_color.is_some() {
+            self.history.record_compound(
+                "Use scene material",
+                vec![
+                    Step::Material { piece: id, previous },
+                    Step::MatcapColor { piece: Some(id), previous: previous_color },
+                ],
+            );
+        } else if glass {
             self.history.record("Change glass material", Step::Material { piece: id, previous });
         } else {
             self.pieces_unsaved = true;
@@ -7748,6 +7778,7 @@ impl Editor {
                 symmetry,
                 multires,
                 material,
+                matcap_color: src.matcap_color,
                 fur_colors: src.fur_colors,
                 ..Piece::new(name.clone(), mesh)
             },
@@ -10360,6 +10391,7 @@ impl Editor {
                 let name = doc.scene.unique_name(&format!("{} fur bake", piece.name));
                 let mut baked = Piece::new(name, bake.mesh);
                 baked.material = piece.material.clone();
+                baked.matcap_color = piece.matcap_color;
                 baked.symmetry_center = piece.symmetry_center;
                 baked.symmetry = piece.symmetry;
                 let mut steps = Vec::new();
@@ -17056,6 +17088,61 @@ mod tests {
         e.set_piece_material(None);
         e.undo();
         assert_eq!(e.scene.active().material.as_deref(), Some(key.as_str()));
+    }
+
+    #[test]
+    fn matcap_color_scene_and_piece_save_independently_across_reopen() {
+        use oxy_doc::viewport::MatcapColor;
+        let path = std::env::temp_dir().join(format!("oxy-matcap-color-{}.oxb", std::process::id()));
+        let mut e = editor();
+        e.choose_matcap(MatcapPreset::GreyClay);
+        e.view.lighting.enabled = true;
+        e.view.lighting.light_matcap = true;
+        e.view.lighting.specular = 0.66;
+        e.view.cavity = 0.4;
+        e.set_split(crate::split_view::SplitLayout::LeftRight);
+        e.activate_pane(1);
+        let scene = MatcapColor { tint: [140, 195, 213], brightness: 145 };
+        let piece = MatcapColor { tint: [96, 210, 120], brightness: 75 };
+        e.duplicate_active(None);
+        e.material_for_piece = true;
+        e.choose_matcap(MatcapPreset::Bronze);
+        let id = e.scene.active().id;
+        e.set_matcap_color(None, scene);
+        e.set_matcap_color(Some(id), piece);
+        e.undo();
+        assert_eq!(e.scene.active().matcap_color, None);
+        assert_eq!(e.scene.matcap_color, scene);
+        e.redo();
+        assert_eq!(e.scene.active().matcap_color, Some(piece));
+        // Saving while a new color is being previewed only writes applied edits.
+        e.matcap_color_preview = Some((None, MatcapColor::default()));
+        assert!(e.save(&path));
+        let mut reopened = editor();
+        assert!(reopened.open_project(&path));
+        assert_eq!(reopened.save_viewport(), e.save_viewport());
+        assert_eq!(reopened.view, e.view);
+        assert_eq!(reopened.matcap, MatcapPreset::GreyClay);
+        assert_eq!(reopened.scene.matcap_color, scene);
+        assert_eq!(reopened.scene.pieces[0].matcap_color, None);
+        assert_eq!(reopened.scene.active().matcap_color, Some(piece));
+        assert_eq!(reopened.scene.active().material, e.scene.active().material);
+        assert!(!reopened.is_modified());
+        reopened.set_piece_material(None);
+        assert!(reopened.is_modified());
+        assert_eq!(reopened.scene.active().matcap_color, None);
+        assert_eq!(reopened.scene.active().material, None);
+        reopened.undo();
+        assert_eq!(reopened.scene.active().matcap_color, Some(piece));
+        assert_eq!(reopened.scene.active().material, e.scene.active().material);
+        reopened.duplicate_active(None);
+        assert_eq!(reopened.scene.active().matcap_color, Some(piece));
+        assert_eq!(reopened.copy_pieces(), 1);
+        reopened.add_tab("empty");
+        assert_eq!(reopened.scene.matcap_color, MatcapColor::default());
+        assert_eq!(reopened.paste_pieces(), 1);
+        assert_eq!(reopened.scene.active().matcap_color, Some(piece));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
