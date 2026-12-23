@@ -673,6 +673,8 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
         }),
         cmd(ed, Cmd::Palette, "commands search find run", |e| e.palette = Some(Palette::new(PaletteMode::Everything))),
         cmd(ed, Cmd::FindBrush, "brush pick search find", |e| e.palette = Some(Palette::new(PaletteMode::Brushes))),
+        cmd(ed, Cmd::ResetCurrentBrush, "restore factory brush defaults", Editor::reset_current_brush),
+        cmd(ed, Cmd::ResetAllBrushes, "restore factory brush defaults", |e| e.confirm_reset_brushes = true),
     ]
 }
 
