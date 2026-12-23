@@ -3908,6 +3908,7 @@ impl Editor {
                 rotation: self.alpha_rotation_deg.to_radians() + extra_rotation,
                 follow_stroke: self.alpha_follow_stroke,
                 invert: self.alpha_invert,
+                mid_value: self.alpha_mid_value,
                 up: self.camera.up(),
                 tile: self.alpha_tile,
                 tile_repeats: self.alpha_tile_repeats,
@@ -4050,6 +4051,7 @@ impl Editor {
             alpha_rotation_deg: self.alpha_rotation_deg,
             alpha_follow_stroke: self.alpha_follow_stroke,
             alpha_invert: self.alpha_invert,
+            alpha_mid_value: self.alpha_mid_value,
             alpha_tile: self.alpha_tile,
             alpha_tile_repeats: self.alpha_tile_repeats,
             alpha_roll: self.alpha_roll,
@@ -20551,6 +20553,7 @@ mod tests {
         e.stabilizer_pt = 40.0;
         e.alpha = e.alphas.iter().position(|a| a.name == "Cracks");
         e.alpha_invert = true;
+        e.alpha_mid_value = 0.5;
         let p = e.capture_preset("  Deep cracks ");
         assert_eq!(p.name, "Deep cracks");
         let code = p.to_code();
@@ -20564,6 +20567,7 @@ mod tests {
         assert_eq!(f.stabilizer_pt, 40.0);
         assert_eq!(f.alpha.map(|i| f.alphas[i].name.clone()).as_deref(), Some("Cracks"));
         assert!(f.alpha_invert);
+        assert_eq!(f.alpha_mid_value, 0.5);
         assert_eq!(f.presets.len(), 1, "a pasted code is kept in the library");
         // Same name replaces; delete removes.
         f.save_preset("Deep cracks");

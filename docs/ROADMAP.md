@@ -64,6 +64,7 @@ Workspace, CI (Windows/Linux/macOS), wgpu matcap renderer, chunked mesh core, he
 ### Phase 1 — Sculpt core ✅ (one item open)
 - ✅ Stroke engine with spacing, symmetry, per-chunk undo
 - ✅ Per-piece mirror and radial settings with project persistence ([RFC 0087](rfcs/0087-piece-symmetry.md))
+- ✅ [Alpha Mid Value](rfcs/0047-alpha-pack-tile-rotate.md) supports signed Draw and Inflate stamps, saved presets and editable stroke replay. Updated 2026-12-23.
 - ✅ Brushes: Draw, Clay, Smooth, Inflate, Flatten, Amplify, Scene Project, Grab, Mask
 - 🚧 **Pen pressure**: wired through winit touch/pen force; **not yet verified** with Windows Ink or Linux (libinput/Wayland tablet-v2) tablets. Needs alpha-tester feedback; may need a dedicated tablet input layer.
 

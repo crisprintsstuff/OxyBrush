@@ -88,6 +88,7 @@ pub struct Document {
     pub alpha_rotation_deg: f32,
     pub alpha_follow_stroke: bool,
     pub alpha_invert: bool,
+    pub alpha_mid_value: f32,
     pub alpha_tile: bool,
     pub alpha_tile_repeats: f32,
     pub alpha_roll: bool,
@@ -245,6 +246,7 @@ impl Document {
         self.alpha_rotation_deg = preset.alpha_rotation_deg;
         self.alpha_follow_stroke = preset.alpha_follow_stroke;
         self.alpha_invert = preset.alpha_invert;
+        self.alpha_mid_value = preset.alpha_mid_value;
         self.alpha_tile = preset.alpha_tile;
         self.alpha_tile_repeats = preset.alpha_tile_repeats;
         self.alpha_roll = preset.alpha_roll;
@@ -350,6 +352,7 @@ impl Document {
             alpha_rotation_deg: 0.0,
             alpha_follow_stroke: false,
             alpha_invert: false,
+            alpha_mid_value: 0.0,
             alpha_tile: false,
             alpha_tile_repeats: 1.0,
             alpha_roll: false,

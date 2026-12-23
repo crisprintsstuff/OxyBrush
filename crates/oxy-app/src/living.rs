@@ -149,6 +149,8 @@ pub enum StrokeSetting {
     Alpha(Option<usize>),
     /// Invert the alpha (0 becomes 1 and 1 becomes 0 inside the alpha).
     AlphaInvert(bool),
+    /// The neutral gray of a height alpha.
+    AlphaMidValue(f32),
 }
 
 /// Brushes a re-sculpt can run. The others aren't dab strokes.
@@ -2609,19 +2611,7 @@ fn recipe_same(a: &StrokeRecipe, b: &StrokeRecipe) -> bool {
 fn alpha_same(a: &Option<AlphaStamp>, b: &Option<AlphaStamp>) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(a), Some(b)) => {
-            Arc::ptr_eq(&a.alpha, &b.alpha)
-                && a.rotation == b.rotation
-                && a.follow_stroke == b.follow_stroke
-                && a.invert == b.invert
-                && a.up == b.up
-                && a.tile == b.tile
-                && a.tile_repeats == b.tile_repeats
-                && a.roll == b.roll
-                && a.roll_distance == b.roll_distance
-                && a.rotate_jitter == b.rotate_jitter
-                && a.rotate_jitter_per_dab == b.rotate_jitter_per_dab
-        }
+        (Some(a), Some(b)) => a.same_layout(b),
         _ => false,
     }
 }
@@ -2649,6 +2639,7 @@ fn apply_setting(recipe: &mut StrokeRecipe, setting: StrokeSetting, alphas: &[Ar
                     .unwrap_or((0.0, true, false, Vec3::Y));
                 let mut stamp = AlphaStamp { rotation, follow_stroke: follow, invert, up, ..AlphaStamp::new(alpha) };
                 if let Some(p) = prev {
+                    stamp.mid_value = p.mid_value;
                     stamp.tile = p.tile;
                     stamp.tile_repeats = p.tile_repeats;
                     stamp.roll = p.roll;
@@ -2662,6 +2653,11 @@ fn apply_setting(recipe: &mut StrokeRecipe, setting: StrokeSetting, alphas: &[Ar
         StrokeSetting::AlphaInvert(invert) => {
             if let Some(stamp) = &mut recipe.alpha {
                 stamp.invert = invert;
+            }
+        }
+        StrokeSetting::AlphaMidValue(value) => {
+            if let Some(stamp) = &mut recipe.alpha {
+                stamp.mid_value = value.clamp(0.0, 1.0);
             }
         }
     }
@@ -3579,6 +3575,7 @@ mod tests {
         let capture = oxy_sculpt::Alpha { name: "Capture 1".into(), size: 16, data };
         let id = oxy_sculpt::recipe::alpha_fingerprint(&capture);
         e.alphas.push(Arc::new(capture));
+        e.alpha_mid_value = 0.5;
         e.alpha = Some(e.alphas.len() - 1);
         stroke(&mut e, 300.0);
         let before = e.living.strokes[0].recipe.clone().expect("recorded with the capture");
@@ -3598,6 +3595,7 @@ mod tests {
         let loaded = f.living.listed(pid)[0].recipe.clone().expect("the recipe survived save and open");
         let alpha = loaded.alpha.as_ref().expect("the capture was found under its new name");
         assert_eq!(alpha.alpha.name, "Renamed capture");
+        assert_eq!(alpha.mid_value, 0.5);
         assert_eq!(oxy_sculpt::recipe::alpha_fingerprint(&alpha.alpha), id);
         assert_eq!(loaded.events, before.events);
     }
@@ -3723,6 +3721,25 @@ mod tests {
         assert_eq!(edited.alpha.as_ref().unwrap().alpha.name, "Bumps");
         let err = max_err(&positions(&e), &resculpted(&surface, &old, &later, &edited));
         assert!(err < 1e-4, "alpha edit, worst {err}");
+    }
+
+    #[test]
+    fn editing_alpha_mid_value_resculpts_and_undoes() {
+        let mut e = editor();
+        e.alpha = Some(e.alphas.iter().position(|a| a.name == "Scales").unwrap());
+        stroke(&mut e, 300.0);
+        stroke(&mut e, 340.0);
+        let surface = e.scene.active().mesh.clone();
+        let old = e.living.strokes[0].clone();
+        let later = e.living.strokes[1].clone();
+        e.living_open_edit(old.id).unwrap();
+        e.living_edit_setting(StrokeSetting::AlphaMidValue(0.5), false);
+        let edited = e.living.strokes[0].recipe.clone().unwrap();
+        assert_eq!(edited.alpha.as_ref().unwrap().mid_value, 0.5);
+        assert_ne!(positions(&e), surface.positions);
+        assert!(max_err(&positions(&e), &resculpted(&surface, &old, &later, &edited)) < 1e-4);
+        e.undo_scene();
+        assert!(max_err(&positions(&e), &surface.positions) < 1e-4);
     }
 
     #[test]
