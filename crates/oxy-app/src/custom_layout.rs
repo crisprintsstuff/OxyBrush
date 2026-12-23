@@ -13,11 +13,14 @@ pub(crate) const EXTENSION: &str = "oxlayout";
 pub(crate) const MAX_PINNED_COMMANDS: usize = 16;
 const MAX_LAYOUT_BYTES: usize = 20 * 1024;
 const DESKTOP_HEADER: &str = "# OxyBrush desktop layout 1";
+const DESKTOP_SLIDERS: &str = "# OxyBrush desktop layout 2";
+const BETA_SLIDERS: &str = "# OxyBrush workspace layout 4";
 const BETA_MENUS: &str = "# OxyBrush workspace layout 2";
 const BETA_TOOLBAR: &str = "# OxyBrush workspace layout 3";
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct CustomLayout {
+    pub sliders: SliderDocks,
     menus: Vec<Entry>,
     toolbar: Vec<String>,
 }
@@ -75,12 +78,93 @@ impl CustomLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Control {
+    Size,
+    Strength,
+    FocalShift,
+}
+
+impl Control {
+    pub const ALL: [Self; 3] = [Self::Size, Self::Strength, Self::FocalShift];
+    fn beta_label(self) -> &'static str {
+        match self {
+            Self::Size => "Brush size",
+            Self::Strength => "Brush strength",
+            Self::FocalShift => "Focal shift",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Dock {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl From<PanelSide> for Dock {
+    fn from(side: PanelSide) -> Self {
+        match side {
+            PanelSide::Left => Self::Left,
+            PanelSide::Right => Self::Right,
+        }
+    }
+}
+
+/// Only detached controls have entries. Order within a dock is drawing order.
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<(Control,Dock)>")]
+pub(crate) struct SliderDocks(Vec<(Control, Dock)>);
+
+impl TryFrom<Vec<(Control, Dock)>> for SliderDocks {
+    type Error = &'static str;
+    fn try_from(items: Vec<(Control, Dock)>) -> Result<Self, Self::Error> {
+        let mut docks = Self::default();
+        for (control, dock) in items {
+            if docks.dock(control).is_some() {
+                return Err("Duplicate brush slider");
+            }
+            docks.0.push((control, dock));
+        }
+        Ok(docks)
+    }
+}
+
+impl SliderDocks {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn dock(&self, control: Control) -> Option<Dock> {
+        self.0.iter().find(|(c, _)| *c == control).map(|&(_, dock)| dock)
+    }
+    pub fn has(&self, dock: Dock) -> bool {
+        self.0.iter().any(|&(_, d)| d == dock)
+    }
+    pub fn controls(&self, dock: Dock) -> impl Iterator<Item = Control> + '_ {
+        self.0.iter().filter(move |&&(_, d)| d == dock).map(|&(c, _)| c)
+    }
+    pub fn place(&mut self, control: Control, dock: Option<Dock>, before: Option<Control>) {
+        if before == Some(control) {
+            return;
+        }
+        self.0.retain(|&(c, _)| c != control);
+        if let Some(dock) = dock {
+            let index = self.0.iter().position(|&(c, d)| Some(c) == before && d == dock).unwrap_or(self.0.len());
+            self.0.insert(index, (control, dock));
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Placement {
     layout: UiLayout,
     shelf: ShelfPosition,
     panels: PanelSide,
     quick_bar: QuickBar,
+    #[serde(default, skip_serializing_if = "SliderDocks::is_empty")]
+    sliders: SliderDocks,
     menu_docks: MenuDocks,
     narrow_shelf: bool,
     inspector_width: f32,
@@ -93,6 +177,7 @@ impl Placement {
             shelf: ed.shelf,
             panels: ed.panels,
             quick_bar: ed.quick_bar,
+            sliders: ed.custom_layout.sliders.clone(),
             menu_docks: ed.menu_docks,
             narrow_shelf: ed.narrow_shelf,
             inspector_width: ed.inspector_width,
@@ -113,7 +198,8 @@ impl Placement {
 
 pub(crate) fn export(ed: &Editor) -> String {
     let placement = serde_json::to_string(&Placement::capture(ed)).expect("serializable desktop layout");
-    format!("{DESKTOP_HEADER}\n{placement}\n{}\n{}\n", ed.custom_layout.menu_text(), ed.custom_layout.toolbar_text())
+    let header = if ed.custom_layout.sliders.is_empty() { DESKTOP_HEADER } else { DESKTOP_SLIDERS };
+    format!("{header}\n{placement}\n{}\n{}\n", ed.custom_layout.menu_text(), ed.custom_layout.toolbar_text())
 }
 
 pub(crate) fn read_file(path: &Path) -> io::Result<String> {
@@ -131,24 +217,46 @@ pub(crate) fn import(ed: &mut Editor, text: &str) -> Result<(), &'static str> {
     }
     let mut lines = text.lines();
     let header = lines.next().ok_or("Expected an OxyBrush layout file")?;
+    let mut custom = ed.custom_layout.clone();
     let placement: Option<Placement> = match header {
-        DESKTOP_HEADER => {
+        DESKTOP_HEADER | DESKTOP_SLIDERS => {
             let record = lines.next().ok_or("Missing desktop layout")?;
             let placement: Placement = serde_json::from_str(record).map_err(|_| "Invalid desktop layout")?;
             if placement.inspector_width != 0.0 && !(180.0..=500.0).contains(&placement.inspector_width) {
                 return Err("Invalid inspector width");
             }
+            if header == DESKTOP_HEADER && !placement.sliders.is_empty() {
+                return Err("Unexpected brush slider in desktop layout 1");
+            }
+            custom.sliders = placement.sliders.clone();
             Some(placement)
         }
-        BETA_MENUS | BETA_TOOLBAR => {
-            // Beta's panel placements belong to its workspace layout. Only
-            // the portable menu and pin records apply to Stable.
+        BETA_MENUS | BETA_TOOLBAR | BETA_SLIDERS => {
+            // Keep desktop panels in place. Beta v4 shares the three brush controls.
+            let mut sliders = SliderDocks::default();
             let mut panels = HashSet::new();
             while let Some(line) = lines.clone().next().filter(|line| !line.starts_with('[')) {
                 let mut fields = line.split('|');
                 match (fields.next(), fields.next(), fields.next(), fields.next()) {
-                    (Some(name), Some("Left" | "Right" | "Top" | "Bottom"), Some("open" | "closed"), None)
-                        if !name.is_empty() && panels.insert(name) => {}
+                    (
+                        Some(name),
+                        Some(side @ ("Left" | "Right" | "Top" | "Bottom")),
+                        Some(state @ ("open" | "closed")),
+                        None,
+                    ) if !name.is_empty() && panels.insert(name) => {
+                        if header == BETA_SLIDERS
+                            && state == "open"
+                            && let Some(c) = Control::ALL.into_iter().find(|c| c.beta_label() == name)
+                        {
+                            let dock = match side {
+                                "Left" => Dock::Left,
+                                "Right" => Dock::Right,
+                                "Top" => Dock::Top,
+                                _ => Dock::Bottom,
+                            };
+                            sliders.place(c, Some(dock), None);
+                        }
+                    }
                     _ => return Err("Invalid panel entry in Beta layout"),
                 }
                 lines.next();
@@ -156,12 +264,17 @@ pub(crate) fn import(ed: &mut Editor, text: &str) -> Result<(), &'static str> {
             if panels.is_empty() {
                 return Err("Missing panels in Beta layout");
             }
+            if header == BETA_SLIDERS {
+                if !Control::ALL.iter().all(|c| panels.contains(c.beta_label())) {
+                    return Err("Missing brush slider in Beta layout");
+                }
+                custom.sliders = sliders;
+            }
             None
         }
-        _ => return Err("Expected a Stable desktop layout or Beta workspace layout (version 2 or 3)"),
+        _ => return Err("Expected a Stable desktop layout or Beta workspace layout (version 2, 3 or 4)"),
     };
 
-    let mut custom = ed.custom_layout.clone();
     custom.read_menus(lines.next().ok_or("Missing custom menus")?)?;
     if header != BETA_MENUS {
         custom.read_toolbar(lines.next().ok_or("Missing toolbar pins")?)?;

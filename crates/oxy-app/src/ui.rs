@@ -923,6 +923,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     status_bar(ui, ed);
 
     if ed.show_panels {
+        brush_docks::rows(ui, ed);
         let m = metrics(ed.layout);
         // Panel ids include the layout and position so each arrangement
         // starts at its own default size.
@@ -987,7 +988,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
         };
         if ed.show_inspector {
             let mut max_w = (ui.ctx().input(|i| i.viewport_rect()).width() * 0.45).clamp(m.inspector_width, 500.0);
-            let opposite_tray = ed.menu_docks.iter().flatten().any(|side| *side != ed.panels);
+            let opposite_tray = PanelSide::ALL.iter().any(|&side| side != ed.panels && has_tray(ed, side));
             if opposite_tray {
                 max_w = max_w.min((ui.available_width() - m.strip_width - 270.0).max(180.0));
             }
@@ -1053,6 +1054,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
         action = Some(UiAction::InstallAddon);
     }
     dialogs(ui, ed, &mut action);
+    crate::workspace_profiles::dialog(ui.ctx(), ed);
     crate::deform_ui::deform_window(ui.ctx(), ed);
     crate::decimate_ui::window(ui.ctx(), ed);
     crate::live_boolean_ui::window(ui.ctx(), ed);
@@ -1109,6 +1111,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     crate::parts_ui::show_placement_choice_dialog(ui.ctx(), ed);
     crate::parts_ui::show_move_window(ui.ctx(), ed);
     crate::living_ui::save_back_confirm(ui.ctx(), ed);
+    brush_docks::targets(ui.ctx(), ed);
     quick_menu(ui.ctx(), ed);
     crate::custom_menus::window(ui.ctx(), ed);
     crate::custom_menus::shortcut_popup(ui, ed, &mut action);
@@ -3024,6 +3027,9 @@ fn tab_strip(ui: &mut Ui, ed: &mut Editor, scroll_max_w: f32) {
     }
 }
 
+#[path = "brush_docks.rs"]
+mod brush_docks;
+
 /// Quick-access bar under the menus: undo, brush size, symmetry, levels, view.
 fn toolbar(ui: &mut Ui, ed: &mut Editor) {
     egui::Panel::top("toolbar").show(ui, |ui| {
@@ -3354,7 +3360,10 @@ pub(crate) fn reorder(ui: &Ui, r: &egui::Response, i: usize, horizontal: bool) -
     let pointer = ui.ctx().pointer_interact_pos()?;
     // Drop before this item in its first half, after it in the second.
     let after = if horizontal { pointer.x > r.rect.center().x } else { pointer.y > r.rect.center().y };
-    if r.dnd_hover_payload::<usize>().is_some_and(|from| *from != i) {
+    // A release takes the payload even on a type mismatch. Leave slider
+    // and menu drops over the shelf for their own edge targets.
+    let from = *r.dnd_hover_payload::<usize>()?;
+    if from != i {
         let stroke = EStroke::new(2.5, ui.visuals().selection.stroke.color);
         let p = ui.painter();
         if horizontal {
@@ -3365,7 +3374,7 @@ pub(crate) fn reorder(ui: &Ui, r: &egui::Response, i: usize, horizontal: bool) -
             p.hline(r.rect.x_range(), y, stroke);
         }
     }
-    let from = *r.dnd_release_payload::<usize>()?;
+    r.dnd_release_payload::<usize>()?;
     let mut to = if after { i + 1 } else { i };
     if from < to {
         to -= 1; // the item is removed before it's re-inserted
@@ -3475,24 +3484,7 @@ fn quick_controls(ui: &mut Ui, ed: &mut Editor) {
         ed.carve = true;
     }
     ui.separator();
-    let size_label = "Size";
-    ui.label(RichText::new(size_label).weak());
-    tips::hover(ui.add(crate::widgets::Bar(size_slider(ed).trailing_fill(true))), Cmd::Radius.tip());
-    let shift_smooth = ed.brush_roles().shift;
-    let k = if shift_smooth { BrushKind::Smooth } else { ed.brush_kind };
-    let strength_label = if shift_smooth { "Smooth Strength" } else { "Strength" };
-    ui.label(RichText::new(strength_label).weak());
-    tips::hover(
-        ui.add(crate::widgets::Bar(strength_slider(ed, k).trailing_fill(true))),
-        if shift_smooth { "Smoothing intensity when holding Shift".to_string() } else { Cmd::Strength.tip() },
-    );
-    ui.label(RichText::new("Focal shift").weak());
-    tips::hover(
-        ui.add(crate::widgets::Bar(
-            egui::Slider::new(&mut ed.focal_shift, -1.0..=1.0).max_decimals(2).trailing_fill(true),
-        )),
-        plain::FOCAL_SHIFT,
-    );
+    brush_docks::grouped(ui, ed);
 }
 
 /// Size/strength menu at the cursor (right click on the viewport, or hold Q).
@@ -4109,9 +4101,13 @@ fn dock_menu_contents(ui: &mut Ui, ed: &mut Editor, menu: DockMenu, busy: bool) 
     }
 }
 
+fn has_tray(ed: &Editor, side: PanelSide) -> bool {
+    ed.menu_docks.contains(&Some(side)) || ed.custom_layout.sliders.has(side.into())
+}
+
 fn dock_trays(ui: &mut Ui, ed: &mut Editor, busy: bool) {
     for &side in PanelSide::ALL {
-        if (ed.show_inspector && ed.panels == side) || !ed.menu_docks.contains(&Some(side)) {
+        if (ed.show_inspector && ed.panels == side) || !has_tray(ed, side) {
             continue;
         }
         let panel = match side {
@@ -4135,6 +4131,7 @@ fn dock_trays(ui: &mut Ui, ed: &mut Editor, busy: bool) {
 }
 
 fn docked_menus(ui: &mut Ui, ed: &mut Editor, side: PanelSide, busy: bool) {
+    brush_docks::sidebar(ui, ed, side);
     for menu in DockMenu::ALL {
         if ed.menu_docks[menu as usize] != Some(side) {
             continue;
@@ -10381,6 +10378,14 @@ mod tests {
     /// Lay the UI out with accessibility on and return the screen rects of
     /// the widgets whose accessible label is `label`, in drawing order.
     fn widgets_labelled(ed: &mut Editor, ctx: &egui::Context, label: &str) -> Vec<egui::Rect> {
+        widgets_matching(ed, ctx, |node| node.label() == Some(label))
+    }
+
+    fn widgets_matching(
+        ed: &mut Editor,
+        ctx: &egui::Context,
+        matches: impl Fn(&egui::accesskit::Node) -> bool,
+    ) -> Vec<egui::Rect> {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
         ctx.enable_accesskit();
         // Panels size themselves over the first frames: measure once the
@@ -10396,7 +10401,7 @@ mod tests {
         update
             .nodes
             .iter()
-            .filter(|(_, n)| n.label() == Some(label))
+            .filter(|(_, n)| matches(n))
             .filter_map(|(_, n)| n.bounds())
             .map(|b| {
                 egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
@@ -10937,6 +10942,57 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn brush_slider_labels_move_independently_and_restore_in_the_same_docks() {
+        use crate::custom_layout::{Control::*, Dock::*, export, import};
+        let mut ed = Editor::for_tests();
+        ed.show_welcome = false;
+        ed.show_inspector = false;
+        let ctx = egui::Context::default();
+        test_apply_theme(&ctx, false, 1.0, ed.layout);
+        let slider_labels = |ed: &mut Editor, label: &str| {
+            widgets_matching(ed, &ctx, |node| {
+                node.role() == egui::accesskit::Role::Label && node.label().or_else(|| node.value()) == Some(label)
+            })
+        };
+        let sliders = [
+            (Size, "Size", Left, egui::pos2(43.0, 450.0)),
+            (Strength, "Strength", Right, egui::pos2(1398.0, 450.0)),
+            (FocalShift, "Focal shift", Bottom, egui::pos2(700.0, 849.0)),
+        ];
+        ed.brush_kind = BrushKind::Clay;
+        let original = (ed.brush_radius_pt, ed.focal_shift, *ed.strength_mut(BrushKind::Clay));
+        for (control, label, dock, target) in sliders {
+            let rects = slider_labels(&mut ed, label);
+            assert_eq!(rects.len(), 1, "{label}: {rects:?}");
+            drag(&mut ed, &ctx, rects[0].center(), target);
+            assert_eq!(ed.custom_layout.sliders.dock(control), Some(dock));
+        }
+        assert_eq!((ed.brush_radius_pt, ed.focal_shift, *ed.strength_mut(BrushKind::Clay)), original);
+        let layout = export(&ed);
+        ed.custom_layout = Default::default();
+        import(&mut ed, &layout).unwrap();
+        for (_, label, dock, _) in sliders {
+            let rects = slider_labels(&mut ed, label);
+            assert_eq!(rects.len(), 1, "{label}: {rects:?}");
+            let pos = rects[0].center();
+            assert!(
+                match dock {
+                    Left => pos.x < 435.0,
+                    Right => pos.x > 1140.0,
+                    Bottom => pos.y > 810.0,
+                    Top => false,
+                },
+                "{label} in {dock:?} at {pos:?}"
+            );
+        }
+        let size = slider_labels(&mut ed, "Size")[0].center();
+        drag(&mut ed, &ctx, size, egui::pos2(650.0, 45.0));
+        assert_eq!(ed.custom_layout.sliders.dock(Size), Some(Top));
+        ed.modifiers.shift = true;
+        assert_eq!(slider_labels(&mut ed, "Smooth Strength").len(), 1);
     }
 
     #[test]

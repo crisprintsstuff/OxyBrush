@@ -13,6 +13,24 @@ Status — implemented for the next Stable release. [Issue #726](https://github.
 
 The Custom menu uses the built-in command model for checked and enabled state and dispatch on every platform, including the native macOS menu bar. Saved command IDs follow the Beta identifiers. An unavailable command appears disabled and retains its identifier.
 
-Stable uses one configuration for its desktop layouts. Beta workspace layouts version 2 contribute menus and menu keys, and version 3 also contributes toolbar pins. Stable applies Beta menus and pins to its active desktop arrangement. Stable desktop profiles have their own versioned header. The importer validates all records before applying a profile. The app remembers its active setup in its settings independently of the project.
+Stable shares a desktop arrangement across tabs. Beta workspace layouts version 2 contribute menus and menu keys, and version 3 also contributes toolbar pins. Stable applies Beta menus and pins to its active desktop arrangement. Stable desktop profiles have their own versioned header. The importer validates all records before applying a profile. The app remembers its active setup in its settings independently of the project.
 
-The command-based UI and transferable layouts cover part of issue #726. Individual controls such as sliders and arbitrary panels are a separate design change.
+
+## Independent brush sliders and named profiles
+
+Drag the **Size**, **Strength** or **Focal shift** label to a window edge.
+Drop on another docked label to insert before it. Right-click a label to
+choose an edge or return it to the quick bar. Moving a slider leaves the
+track, numeric field and Shift smoothing behavior intact.
+
+**Custom > Workspace profiles…** starts on **Workspace layout**, the
+existing desktop arrangement. Save a copy under a name to work on a
+different arrangement. Switching preserves edits to the previous profile.
+Rename and delete apply to the active named profile. Deletion returns to
+the original workspace layout. These profiles are shared by project tabs.
+
+Export and import transfer only the current arrangement. Profile names and
+the active choice stay in preferences. Desktop layout 2 adds an ordered list
+of detached sliders. Grouped layouts still export as desktop layout 1.
+Beta workspace layout 4 also supplies the three slider placements. Beta
+panels without a Stable equivalent leave the desktop arrangement intact.

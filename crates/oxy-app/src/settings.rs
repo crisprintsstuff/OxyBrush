@@ -365,6 +365,7 @@ pub fn parse_brush_subset(v: &str) -> Vec<BrushKind> {
 pub struct Settings {
     pub layout: UiLayout,
     pub(crate) custom_layout: crate::custom_layout::CustomLayout,
+    pub(crate) profiles: crate::workspace_profiles::Profiles,
     pub ui_scale: f32,
     pub high_contrast: bool,
     /// Show the welcome window every time OxyBrush starts (it always shows
@@ -1186,6 +1187,7 @@ impl Default for Settings {
             panels: PanelSide::Right,
             menu_docks: Default::default(),
             custom_layout: Default::default(),
+            profiles: Default::default(),
             quick_bar: QuickBar::ViewportTop,
             brush_order: BrushKind::ALL.to_vec(),
             favorite_brushes: Vec::new(),
@@ -1489,10 +1491,12 @@ impl Settings {
             + &format!("brush_names = {}\n", self.show_brush_names)
             + &format!("narrow_shelf = {}\n", self.narrow_shelf)
             + &format!(
-                "settings_panel = {}\ncustom_menus = {}\ncustom_toolbar = {}\n",
+                "settings_panel = {}\ncustom_menus = {}\ncustom_toolbar = {}\nbrush_docks = {}\nworkspace_profiles = {}\n",
                 self.settings_panel,
                 self.custom_layout.menu_text(),
                 self.custom_layout.toolbar_text(),
+                serde_json::to_string(&self.custom_layout.sliders).expect("serializable slider docks"),
+                self.profiles.text(),
             )
             + &PanelSide::ALL
                 .iter()
@@ -1616,6 +1620,16 @@ impl Settings {
                 "shelf" => s.shelf = ShelfPosition::from_key(v).unwrap_or(s.shelf),
                 "panels" => s.panels = PanelSide::from_key(v).unwrap_or(s.panels),
                 "quick_bar" => s.quick_bar = QuickBar::from_key(v).unwrap_or(s.quick_bar),
+                "brush_docks" => {
+                    if let Ok(docks) = serde_json::from_str(v) {
+                        s.custom_layout.sliders = docks;
+                    }
+                }
+                "workspace_profiles" => {
+                    if let Some(profiles) = crate::workspace_profiles::Profiles::parse(v) {
+                        s.profiles = profiles;
+                    }
+                }
                 "custom_menus" => {
                     let _ = s.custom_layout.read_menus(v);
                 }
@@ -2171,6 +2185,7 @@ mod tests {
         let s = Settings {
             layout: UiLayout::Touch,
             custom_layout: Default::default(),
+            profiles: Default::default(),
             ui_scale: 1.5,
             high_contrast: true,
             welcome_at_startup: true,

@@ -79,6 +79,7 @@ pub enum MenuId {
     Changelog,
     About,
     CustomizeMenus,
+    WorkspaceProfiles,
     ImportLayout,
     ExportLayout,
     Unavailable,
@@ -254,6 +255,7 @@ pub(crate) fn custom_commands(ed: &Editor, entries: &[crate::custom_menus::Entry
 fn custom_items(ed: &Editor, menus: &[Menu]) -> Vec<Node> {
     let mut result = vec![
         item(MenuId::CustomizeMenus, "Edit custom menus…"),
+        item(MenuId::WorkspaceProfiles, "Workspace profiles…"),
         item(MenuId::ImportLayout, "Import layout…"),
         item(MenuId::ExportLayout, "Export layout…"),
     ];
@@ -825,6 +827,7 @@ pub fn activate(ed: &mut Editor, ctx: &egui::Context, id: MenuId) -> Option<UiAc
         MenuId::Changelog => open(format!("{REPO_URL}/blob/main/CHANGELOG.md")),
         MenuId::About => ed.show_about = true,
         MenuId::CustomizeMenus => ed.show_custom_menus = true,
+        MenuId::WorkspaceProfiles => crate::workspace_profiles::open(ctx, ed),
         MenuId::ImportLayout => return Some(UiAction::ImportLayout),
         MenuId::ExportLayout => return Some(UiAction::ExportLayout),
         MenuId::Unavailable => {}
@@ -862,14 +865,23 @@ mod tests {
         ).unwrap();
         ed.custom_layout.place_toolbar_command("Undo", 0);
         ed.custom_layout.place_toolbar_command("Decimate", 1);
+        let menu = custom_menu(&ed);
+        assert!(menu.iter().any(|node| matches!(node, Node::Item(item) if item.id == MenuId::WorkspaceProfiles)));
+        let commands = menu
+            .iter()
+            .find_map(|node| match node {
+                Node::Sub { label, items, .. } if label == "Modeling" => Some(items),
+                _ => None,
+            })
+            .expect("Modeling submenu");
         let mut custom = Vec::new();
-        all_items(&custom_menu(&ed), &mut custom);
+        all_items(commands, &mut custom);
         let pins = toolbar_items(&ed);
-        assert_eq!(custom[3..5], pins);
+        assert_eq!(custom[..2], pins);
         assert!(!pins[0].enabled);
         assert!(pins[1].enabled);
-        assert_eq!(custom[5].id, MenuId::Unavailable);
-        assert!(!custom[5].enabled);
+        assert_eq!(custom[2].id, MenuId::Unavailable);
+        assert!(!custom[2].enabled);
         activate(&mut ed, &egui::Context::default(), pins[1].id);
         assert!(ed.decimate_draft.is_some());
     }
