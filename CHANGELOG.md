@@ -10,6 +10,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 - **Matcap color…** in Materials lets you preview tint and brightness on the whole scene or one piece. Apply records one undoable edit and the next project save keeps the adjustment.
 - Desktop projects now restore both working cameras, split layout, divider, active pane, lights, scene Matcap and shading when you reopen an `.oxb` or recover an autosave. Older projects use your viewport preferences.
 - Dock Size, Strength and Focal shift independently. Save and switch named workspace profiles from Custom, or transfer the current arrangement with layout export and import.
+- **Named brush shelves** let you switch between ordered sets of brushes and saved presets. Your shelves and active selection return on restart.
 
 ## [5.6.1] - 2026-12-22
 

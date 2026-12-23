@@ -1592,6 +1592,8 @@ pub struct Editor {
     pub favorite_brushes: Vec<BrushKind>,
     /// Favourite preset names (starred in Presets…); order is display order.
     pub favorite_presets: Vec<String>,
+    pub(crate) brush_shelves: crate::brush_shelves::Shelves,
+    pub(crate) show_brush_shelves: bool,
     pub high_contrast: bool,
     pub pixels_per_point: f32,
     /// Canvas rectangle in physical pixels: x, y, w, h.
@@ -1977,6 +1979,8 @@ impl Default for Editor {
             brush_order: BrushKind::ALL.to_vec(),
             favorite_brushes: Vec::new(),
             favorite_presets: Vec::new(),
+            brush_shelves: Default::default(),
+            show_brush_shelves: false,
             high_contrast: false,
             pixels_per_point: 1.0,
             canvas: [0.0, 0.0, 1.0, 1.0],
@@ -2420,6 +2424,7 @@ impl Editor {
             brush_order: self.brush_order.clone(),
             favorite_brushes: self.favorite_brushes.clone(),
             favorite_presets: self.favorite_presets.clone(),
+            brush_shelves: self.brush_shelves.clone(),
             ambient_occlusion: appearance.view.ambient_occlusion,
             cavity: appearance.view.cavity,
             anti_aliasing: appearance.view.anti_aliasing,
@@ -2761,6 +2766,7 @@ impl Editor {
         self.brush_order = s.brush_order.clone();
         self.favorite_brushes = s.favorite_brushes.clone();
         self.favorite_presets = s.favorite_presets.clone();
+        self.brush_shelves = s.brush_shelves.clone();
         self.view.ambient_occlusion = s.ambient_occlusion;
         self.view.cavity = s.cavity;
         self.view.anti_aliasing = s.anti_aliasing;
@@ -4139,6 +4145,7 @@ impl Editor {
         }
         self.presets.retain(|p| p.name != name);
         self.favorite_presets.retain(|n| n != name);
+        self.brush_shelves.remove_preset(name);
         self.status = format!("Deleted brush preset \"{name}\"");
     }
 
@@ -4167,6 +4174,7 @@ impl Editor {
             return;
         }
         self.presets[i].name = new.to_string();
+        self.brush_shelves.rename_preset(old, new);
         for n in &mut self.favorite_presets {
             if n == old {
                 *n = new.to_string();
@@ -20467,6 +20475,27 @@ mod tests {
         assert!(!f.paste_preset_code("garbage"));
         f.save_preset("   ");
         assert!(f.status.contains("name"), "{}", f.status);
+    }
+
+    #[test]
+    fn named_shelves_follow_preset_changes_and_restore_after_restart() {
+        let mut ed = editor();
+        ed.save_preset("Clay detail");
+        ed.brush_shelves = crate::brush_shelves::Shelves::from_text(
+            r#"[1,[["Details","clay",["Clay detail"]],["Soft","smooth,grab",["Clay detail"]]]]"#,
+        );
+        ed.rename_preset("Clay detail", "Fine");
+        let saved = crate::settings::Settings::from_text(&ed.settings().to_text());
+        let mut reopened = editor();
+        reopened.presets = ed.presets.clone();
+        reopened.apply_settings(&saved);
+        assert_eq!(reopened.brush_shelves, ed.brush_shelves);
+        assert_eq!(reopened.brush_shelves.active().unwrap().name, "Soft");
+        assert!(reopened.brush_shelves.items.iter().all(|s| s.presets == ["Fine"]));
+        reopened.delete_preset("Fine");
+        assert!(reopened.brush_shelves.items.iter().all(|s| s.presets.is_empty()));
+        assert_eq!(reopened.brush_shelves.active().unwrap().brushes, [BrushKind::Smooth, BrushKind::Grab]);
+        assert!(!reopened.is_modified());
     }
 
     #[test]

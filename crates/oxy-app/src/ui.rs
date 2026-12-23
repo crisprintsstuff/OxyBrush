@@ -1059,6 +1059,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     crate::deform_ui::deform_window(ui.ctx(), ed);
     crate::decimate_ui::window(ui.ctx(), ed);
     crate::measure_ui::window(ui.ctx(), ed);
+    crate::brush_shelves::window(ui.ctx(), ed);
     crate::live_boolean_ui::window(ui.ctx(), ed);
     crate::cloth_ui::window(ui.ctx(), ed);
     if crate::surface_noise_ui::surface_noise_window(ui.ctx(), ed) {
@@ -3152,9 +3153,26 @@ const NAMELESS_BRUSH: f32 = 46.0;
 /// The brush list, in the form that suits the layout.
 fn brush_shelf(ui: &mut Ui, ed: &mut Editor, horizontal: bool) {
     let ctx = ui.ctx().clone();
-    let favorites = ed.favorite_brushes.clone();
-    let order = ed.brush_order.clone();
+    if !ed.brush_shelves.items.is_empty() {
+        // The compact side dock has room for one tile. The picker
+        // always offers the full selector, even for an empty shelf.
+        if ed.narrow_shelf && !horizontal {
+            if ui.button("Shelves").on_hover_text("Manage brush shelves").clicked() {
+                ed.show_brush_shelves = true;
+            }
+        } else {
+            crate::brush_shelves::controls(ui, ed);
+        }
+    }
+    let shelves = ed.brush_shelves.clone();
+    let named = shelves.active();
+    if let Some(shelf) = named {
+        crate::brush_shelves::preset_tiles(ui, ed, &shelf.presets);
+    }
+    let favorites = if named.is_some() { Vec::new() } else { ed.favorite_brushes.clone() };
+    let order = named.map_or_else(|| ed.brush_order.clone(), |shelf| shelf.brushes.clone());
     let mut picked = None;
+    let mut manage_shelves = false;
     let mut moved = None;
     let mut fav_toggle: Option<BrushKind> = None;
     // (brush, true to remove its key) from the right-click menu (#259).
@@ -3223,6 +3241,10 @@ fn brush_shelf(ui: &mut Ui, ed: &mut Editor, horizontal: bool) {
                 ui.close();
             }
             ui.separator();
+            if ui.button("Manage brush shelves…").clicked() {
+                ui.close();
+                manage_shelves = true;
+            }
             arrange_menu(ui, ed_layout_snapshot(ed));
         });
     };
@@ -3251,10 +3273,12 @@ fn brush_shelf(ui: &mut Ui, ed: &mut Editor, horizontal: bool) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, k) in order.iter().enumerate() {
-                item(ui, Some(i), *k, ed, true);
+                item(ui, named.is_none().then_some(i), *k, ed, true);
             }
-            ui.add_space(8.0);
-            ui.label(RichText::new("Drag to rearrange.\nRight-click for placement.").weak().small());
+            if named.is_none() {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Drag to rearrange.\nRight-click for placement.").weak().small());
+            }
         });
     } else {
         match ed.layout {
@@ -3262,14 +3286,14 @@ fn brush_shelf(ui: &mut Ui, ed: &mut Editor, horizontal: bool) {
                 ui.vertical_centered(|ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     for (i, k) in order.iter().enumerate() {
-                        item(ui, Some(i), *k, ed, true);
+                        item(ui, named.is_none().then_some(i), *k, ed, true);
                     }
                 });
             }
             UiLayout::Standard if ed.show_brush_names => {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (i, k) in order.iter().enumerate() {
-                    item(ui, Some(i), *k, ed, true);
+                    item(ui, named.is_none().then_some(i), *k, ed, true);
                 }
             }
             layout => {
@@ -3285,7 +3309,7 @@ fn brush_shelf(ui: &mut Ui, ed: &mut Editor, horizontal: bool) {
                 };
                 egui::Grid::new("brush_grid").spacing([gap, gap]).show(ui, |ui| {
                     for (i, k) in order.iter().enumerate() {
-                        item(ui, Some(i), *k, ed, true);
+                        item(ui, named.is_none().then_some(i), *k, ed, true);
                         if i % cols == cols - 1 {
                             ui.end_row();
                         }
@@ -3293,6 +3317,9 @@ fn brush_shelf(ui: &mut Ui, ed: &mut Editor, horizontal: bool) {
                 });
             }
         }
+    }
+    if manage_shelves {
+        ed.show_brush_shelves = true;
     }
     if let Some(k) = picked {
         ed.brush_kind = k;
@@ -3331,7 +3358,9 @@ fn brush_shelf(ui: &mut Ui, ed: &mut Editor, horizontal: bool) {
     }
     if !horizontal {
         ui.add_space(6.0);
-        ui.label(RichText::new("Drag brushes to rearrange. Right-click for placement.").weak().small());
+        if named.is_none() {
+            ui.label(RichText::new("Drag brushes to rearrange. Right-click for placement.").weak().small());
+        }
         if ed.layout != UiLayout::Touch {
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -3904,21 +3933,38 @@ fn current_tiles(ui: &mut Ui, ed: &mut Editor) {
             plain::BRUSH_TILE,
             size,
         );
-        egui::Popup::from_toggle_button_response(&r).show(|ui| {
-            ui.label(RichText::new("Brushes").strong());
-            egui::Grid::new("brush_picker").spacing([6.0, 6.0]).show(ui, |ui| {
-                for (i, k) in BrushKind::ALL.into_iter().enumerate() {
-                    let t = widgets::brush_texture(&ctx, k);
-                    let tip = tips::brush_tip(k, ed.number_key(k).as_deref());
-                    if widgets::thumb(ui, Some(&t), k.label(), ed.brush_kind == k, &tip).clicked() {
-                        ed.brush_kind = k;
-                    }
-                    if i % 4 == 3 {
-                        ui.end_row();
-                    }
+        egui::Popup::from_toggle_button_response(&r)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(296.0);
+                ui.label(RichText::new("Brushes").strong());
+                if crate::brush_shelves::controls(ui, ed) {
+                    ui.close();
                 }
+                let shelves = ed.brush_shelves.clone();
+                let named = shelves.active();
+                egui::ScrollArea::vertical().max_height(450.0).show(ui, |ui| {
+                    if let Some(shelf) = named
+                        && crate::brush_shelves::preset_tiles(ui, ed, &shelf.presets)
+                    {
+                        ui.close();
+                    }
+                    let brushes = named.map_or(BrushKind::ALL.as_slice(), |shelf| shelf.brushes.as_slice());
+                    egui::Grid::new("brush_picker").spacing([6.0, 6.0]).show(ui, |ui| {
+                        for (i, k) in brushes.iter().copied().enumerate() {
+                            let t = widgets::brush_texture(&ctx, k);
+                            let tip = tips::brush_tip(k, ed.number_key(k).as_deref());
+                            if widgets::thumb(ui, Some(&t), k.label(), ed.brush_kind == k, &tip).clicked() {
+                                ed.brush_kind = k;
+                                ui.close();
+                            }
+                            if i % 4 == 3 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                });
             });
-        });
 
         let alpha = ed.alpha.and_then(|i| ed.alphas.get(i)).cloned();
         let alpha_tex = alpha.as_ref().map(|a| alpha_preview_texture(&ctx, a, ed.alpha_invert));
@@ -10953,6 +10999,25 @@ mod tests {
             ],
         );
         assert_eq!(ed.scene.pieces[0].name, "Head");
+    }
+
+    #[test]
+    fn named_shelf_tiles_apply_saved_presets_without_reordering_brushes() {
+        let mut ed = Editor::for_tests();
+        ed.show_welcome = false;
+        let ctx = egui::Context::default();
+        let order = ed.brush_order.clone();
+        let mut preset = oxy_sculpt::BrushPreset::new("Clay detail", BrushKind::Clay);
+        preset.strength = 0.37;
+        ed.presets.push(preset);
+        ed.brush_shelves =
+            crate::brush_shelves::Shelves::from_text(r#"[0,[["Detail","smooth",["Missing","Clay detail"]]]]"#);
+        let tile = widgets_labelled(&mut ed, &ctx, "Clay detail")[0].center();
+        click_at(&mut ed, &ctx, tile);
+        assert_eq!(ed.brush_kind, BrushKind::Clay);
+        assert_eq!(ed.strength(BrushKind::Clay), 0.37);
+        assert_eq!(ed.brush_order, order);
+        assert!(widgets_labelled(&mut ed, &ctx, "Missing").is_empty());
     }
 
     #[test]
