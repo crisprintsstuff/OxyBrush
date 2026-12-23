@@ -87,8 +87,8 @@ const MAGIC: &[u8; 4] = b"OXSR";
 /// 7 smooth paint. 8 alpha tile / roll / rotate jitter (+ seed).
 /// 11 delays the initial directional dab and uses continuous alpha repeats.
 /// 12 records the Kelvin Grab mode.
-const VERSION: u8 = 13;
-// Versions 14 and 15 are Beta recipe extensions.
+// OXSR 14 is reserved for Beta VDM strokes.
+const ALPHA_MID_VALUE_VERSION: u8 = 15;
 const PAINT_COVERAGE_VERSION: u8 = 16;
 /// Most events a saved recipe may claim (a sanity bound for damaged files).
 const MAX_EVENTS: usize = 4_000_000;
@@ -141,7 +141,7 @@ impl StrokeRecipe {
     /// The recipe as bytes, for saving.
     ///
     /// ```text
-    /// "OXSR"  version:u8 (1 through 13, or 16 for Paint coverage)
+    /// "OXSR"  version:u8 (1 through 13, 15 for alpha midpoint, 16 for Paint coverage)
     /// brush:text  falloff:text  shape:text          keys as in brush presets
     /// radius strength focal_shift spacing auto_smooth gravity spray
     ///   noise_scale crease_pinch : f32 each
@@ -156,7 +156,7 @@ impl StrokeRecipe {
     /// [version 4+: strength_curve:f32*4 size_curve:f32*4]
     /// [version 6+: hue:f32 saturation:f32 value:f32 per_dab:u8 seed:u64]
     /// [alpha: name:text size:u32 id:u64 rotation:f32 follow:u8 up:f32*3]
-    /// [version 16, with alpha: mid_value:f32 compatibility:u8 after the tiling fields]
+    /// [version 15+, with alpha: mid_value:f32 compatibility:u8 after the tiling fields]
     /// events:u32 then per event  tag:u8
     ///   0 sample:   position:f32*3 normal:f32*3 pressure:f32 spacing:f32 strength:f32 max_dabs:u32
     ///   1 stamp:    position:f32*3 normal:f32*3 pressure:f32 repeats:u32
@@ -170,6 +170,8 @@ impl StrokeRecipe {
     pub fn to_bytes(&self) -> Vec<u8> {
         let version = if self.settings.kind == crate::BrushKind::Paint && !self.settings.legacy_paint_coverage {
             PAINT_COVERAGE_VERSION
+        } else if self.alpha.as_ref().is_some_and(|a| a.mid_value != 0.0) {
+            ALPHA_MID_VALUE_VERSION
         } else if self.settings.kind == crate::BrushKind::Smooth && !self.settings.legacy_smooth_strength {
             13
         } else if self.settings.kind == crate::BrushKind::KelvinGrab
@@ -288,9 +290,8 @@ impl StrokeRecipe {
                 put_f32(&mut b, a.rotate_jitter);
                 b.push(u8::from(a.rotate_jitter_per_dab));
             }
-            if version == PAINT_COVERAGE_VERSION {
-                // Stable uses zero as the alpha's neutral value.
-                put_f32(&mut b, 0.0);
+            if version >= ALPHA_MID_VALUE_VERSION {
+                put_f32(&mut b, a.mid_value);
                 b.push(u8::from(self.legacy_alpha) | (u8::from(s.legacy_smooth_strength) << 1));
             }
         }
@@ -339,7 +340,7 @@ impl StrokeRecipe {
             return Err("not a stroke recipe".into());
         }
         let version = r.u8()?;
-        if !(1..=VERSION).contains(&version) && version != PAINT_COVERAGE_VERSION {
+        if !matches!(version, 1..=13 | ALPHA_MID_VALUE_VERSION | PAINT_COVERAGE_VERSION) {
             return Err(format!("stroke recipe version {version} is newer than this version reads"));
         }
         let kind = preset::kind_from_key(&r.text()?).ok_or("unknown brush")?;
@@ -449,22 +450,26 @@ impl StrokeRecipe {
             } else {
                 AlphaLookup::Content { size, id: fingerprint }
             };
-            if version == PAINT_COVERAGE_VERSION {
-                if r.f32()? != 0.0 {
-                    return Err("this Paint recipe uses a custom alpha neutral value".into());
+            let mid_value = if version >= ALPHA_MID_VALUE_VERSION {
+                let mid = r.f32()?;
+                if !(0.0..=1.0).contains(&mid) {
+                    return Err("invalid alpha midpoint".into());
                 }
                 let compatibility = r.u8()?;
                 legacy_alpha = compatibility & 1 != 0;
                 settings.legacy_smooth_strength = compatibility & 2 != 0;
+                mid
             } else {
                 legacy_alpha = version < 11 && (follow_stroke || roll || tile);
-            }
+                0.0
+            };
             let alpha = find_alpha(lookup).ok_or_else(|| format!("alpha {name:?} not found"))?;
             Some(AlphaStamp {
                 alpha,
                 rotation,
                 follow_stroke,
                 invert,
+                mid_value,
                 up,
                 tile,
                 tile_repeats,
@@ -1132,6 +1137,39 @@ mod tests {
         let mut third = base.clone();
         loaded.replay(&mut third, &mut |_, _| {});
         assert_eq!(third.positions, wide_mesh.positions);
+    }
+
+    #[test]
+    fn alpha_midpoint_preserves_paint_coverage_and_old_recipe_versions() {
+        let alpha = Arc::new(crate::BuiltinAlpha::Square.generate(32));
+        let find = |lookup: AlphaLookup<'_>| lookup.matches(&alpha).then(|| alpha.clone());
+        let mut mesh = primitives::icosphere(2, 1.0);
+        let mut stroke = Stroke::new(BrushSettings::default(), Symmetry::default(), false)
+            .with_alpha(Some(AlphaStamp::new(alpha.clone())))
+            .with_recording();
+        stroke.stamp(&mut mesh, StrokeSample { position: Vec3::Z, normal: Vec3::Z, pressure: 1.0 }, 1, &mut |_, _| {});
+        stroke.finish(&mut mesh, &mut |_, _| {});
+        let mut recipe = stroke.take_recipe().unwrap();
+        let old = recipe.to_bytes();
+        assert!(old[4] <= 13);
+        assert_eq!(StrokeRecipe::from_bytes(&old, &find).unwrap().to_bytes(), old);
+        recipe.alpha.as_mut().unwrap().mid_value = 0.375;
+        for (kind, legacy, version) in [
+            (crate::BrushKind::Draw, false, 15),
+            (crate::BrushKind::Paint, true, 15),
+            (crate::BrushKind::Paint, false, 16),
+        ] {
+            recipe.settings.kind = kind;
+            recipe.settings.legacy_paint_coverage = legacy;
+            let bytes = recipe.to_bytes();
+            assert_eq!(bytes[4], version);
+            let loaded = StrokeRecipe::from_bytes(&bytes, &find).unwrap();
+            assert_eq!(loaded.alpha.as_ref().unwrap().mid_value, 0.375);
+            assert_eq!(loaded.settings.legacy_paint_coverage, legacy);
+            assert_eq!(loaded.to_bytes(), bytes);
+        }
+        recipe.alpha.as_mut().unwrap().mid_value = f32::NAN;
+        assert!(StrokeRecipe::from_bytes(&recipe.to_bytes(), &find).is_err());
     }
 
     #[test]

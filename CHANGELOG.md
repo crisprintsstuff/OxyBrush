@@ -7,6 +7,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 ### Added
 
 - **Brush > Reset** restores the current brush or, after confirmation, all brushes across open projects. Saved presets, favorites and pen calibration are kept.
+- **Alpha > Mid Value** sets a neutral gray so Draw and Inflate can raise and carve with the same stamp. Presets and editable strokes remember the value.
 - **Tools > Measure…** shows distances, signed axis offsets and angles on visible surfaces. Snap to vertices and read the same measurement in either split view, using the scene scale and your choice of millimetres or inches.
 - **Matcap color…** in Materials lets you preview tint and brightness on the whole scene or one piece. Apply records one undoable edit and the next project save keeps the adjustment.
 - Desktop projects now restore both working cameras, split layout, divider, active pane, lights, scene Matcap and shading when you reopen an `.oxb` or recover an autosave. Older projects use your viewport preferences.
