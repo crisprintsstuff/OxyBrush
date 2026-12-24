@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Bake VDM EXRs.** Capture a flat reference and sculpt the plane, then export a signed RGB float stamp at 256–2048 px. Keep border detail or enable **Fade edges**. Reopen the project to continue baking from the same reference.
 - **VDM stamps.** Load a signed RGB OpenEXR under **Stroke** to sculpt sideways and along the surface normal. Click to place or drag to size and rotate, with pressure, masks, symmetry and single-step undo. Living strokes can replay the embedded map after you reopen the project without the source EXR.
 - **Fur Twist and Braid.** Wind one lock around its guide or interleave three nearby locks. Preview the effect, apply it in one undo step and reopen it later. Print bake follows the same strand paths.
 - **Curved fur guides.** Select a lock and use **Edit points** to bend its strands, insert points or remove interior points. The viewport and print bake follow the same curves. Undo, Redo and project saves preserve the edits.

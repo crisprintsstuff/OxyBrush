@@ -7,6 +7,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub const MAX_VDM_SIDE: u32 = 2048;
+// Corners lie exactly on the enclosing sphere. Leave room for the two
+// frame transforms and the screen-to-model radius conversion to round.
+const EDGE_TOLERANCE: f32 = 16.0 * f32::EPSILON;
 
 #[derive(Debug)]
 pub struct VdmMap {
@@ -96,7 +99,7 @@ impl VdmMap {
 
     fn sample(&self, offset: Vec2) -> Option<Vec3> {
         let local = offset / self.half_extent;
-        if local.abs().max_element() > 1.0 {
+        if local.abs().max_element() > 1.0 + EDGE_TOLERANCE {
             return None;
         }
         let [width, height] = self.size;
@@ -136,7 +139,13 @@ impl Stroke {
         let mut chunks = Vec::new();
         for &transform in &self.transforms {
             let dab = base.transformed(transform, self.sym_center);
-            let (nearby, affected) = gather_affected(mesh, &self.settings, &dab, None);
+            // Expand only the constant-falloff query. Keep the exact radius
+            // for UVs, displacement magnitude and all other falloff profiles.
+            let mut query = dab;
+            if self.settings.falloff == crate::Falloff::Constant {
+                query.radius *= 1.0 + EDGE_TOLERANCE;
+            }
+            let (nearby, affected) = gather_affected(mesh, &self.settings, &query, None);
             let before = moves.len();
             for (vertex, weight) in affected {
                 let offset = (mesh.positions[vertex as usize] - dab.center) / dab.radius;

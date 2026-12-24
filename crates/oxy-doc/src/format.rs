@@ -136,6 +136,7 @@
 //!   those bits.
 //! - `RROT` (optional): f32 fine rotation in radians for the immediately preceding REFI.
 //! - `LBOL` (optional): a Live Boolean setup and its ordered tool references.
+//! - `VDMB` (optional): the captured VDM plane and its target's topology/UV signature.
 //! - `OMPH` (optional): OxyMorph source indices, saved vertex correspondence,
 //!   keep weights, paint settings, and comparison view. Version 2 adds
 //!   appearance blending flags and projected triangle correspondence.
@@ -590,6 +591,11 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
 
     if let Some(raw) = scene.live_boolean.as_ref().and_then(|setup| setup.encode(scene.pieces.len())) {
         sections.push((*b"LBOL", raw));
+    }
+    if let Some(base) = &scene.vdm_base
+        && scene.pieces.get(base.piece as usize).is_some_and(|piece| base.matches(&piece.mesh))
+    {
+        sections.push((*b"VDMB", encode_vdm_base(base)));
     }
     if let Some(morph) = &scene.oxymorph {
         sections.push((*b"OMPH", encode_morph(morph)));
@@ -1124,6 +1130,46 @@ const MORPH_VERTEX_BYTES: usize = 12;
 const MORPH_PROJECTED_BYTES: usize = 32;
 const MAX_MORPH_VERTICES: usize = crate::MORPH_MAX_TRIANGLES * 3;
 
+// Version 1: version:u32, saved piece index:u32, signature:u64,
+// point count:u32, followed by the plane positions (XYZ f32).
+const VDM_HEADER_BYTES: usize = 20;
+
+fn encode_vdm_base(base: &crate::vdm::SavedVdmBase) -> Vec<u8> {
+    let mut out = Vec::with_capacity(VDM_HEADER_BYTES + 12 * base.positions.len());
+    out.extend(1u32.to_le_bytes());
+    out.extend(base.piece.to_le_bytes());
+    out.extend(base.signature.to_le_bytes());
+    out.extend((base.positions.len() as u32).to_le_bytes());
+    for position in &base.positions {
+        for value in position.to_array() {
+            out.extend(value.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn decode_vdm_base(raw: &[u8]) -> Option<crate::vdm::SavedVdmBase> {
+    let mut r = Reader { data: raw, pos: 0 };
+    if r.u32().ok()? != 1 {
+        return None;
+    }
+    let piece = r.u32().ok()?;
+    let signature = r.u64().ok()?;
+    let count = r.u32().ok()? as usize;
+    if count == 0 || count > crate::vdm::MAX_VDM_PLANE_SIZE || raw.len() != VDM_HEADER_BYTES + count * 12 {
+        return None;
+    }
+    let mut positions = Vec::with_capacity(count);
+    for _ in 0..count {
+        let p = Vec3::new(r.f32().ok()?, r.f32().ok()?, r.f32().ok()?);
+        if !p.is_finite() {
+            return None;
+        }
+        positions.push(p);
+    }
+    Some(crate::vdm::SavedVdmBase { piece, signature, positions })
+}
+
 fn encode_morph(morph: &crate::SavedMorph) -> Vec<u8> {
     use crate::{MorphBinding, MorphView};
     use oxy_mesh::morph::MixBrush;
@@ -1304,6 +1350,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let packed_len = r.u64()?;
         let crc = r.u32()?;
         let morph = &tag == b"OMPH";
+        let vdm_base = &tag == b"VDMB";
         let boolean = &tag == b"LBOL";
         let fur_lock_points = &tag == b"FLK2";
         let fur_styles = &tag == b"FST1";
@@ -1316,6 +1363,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let viewport_appearance = &tag == b"VAPP";
         let matcap_colors = &tag == b"MCOL";
         let optional = morph
+            || vdm_base
             || cameras
             || fur_colors
             || fur_gradient
@@ -1333,6 +1381,12 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let packed = r.take(usize::try_from(packed_len).map_err(|_| truncated())?)?;
         if boolean && (raw_len > crate::live_boolean::MAX_BYTES as u64 || live_boolean.is_some()) {
             log::warn!("ignoring oversized or repeated Live Boolean setup");
+            continue;
+        }
+        if vdm_base
+            && (raw_len > (VDM_HEADER_BYTES + 12 * crate::vdm::MAX_VDM_PLANE_SIZE) as u64 || scene.vdm_base.is_some())
+        {
+            log::warn!("ignoring oversized or repeated VDM bake reference");
             continue;
         }
         if morph && raw_len > (MORPH_HEADER_BYTES + 1 + MAX_MORPH_VERTICES * MORPH_PROJECTED_BYTES) as u64 {
@@ -1913,6 +1967,13 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
                 Err(e) => log::warn!("ignoring a damaged brush alpha: {e}"),
             },
             b"LBOL" => live_boolean = Some(raw),
+            b"VDMB" => {
+                if let Some(base) = decode_vdm_base(&raw) {
+                    scene.vdm_base = Some(base);
+                } else {
+                    log::warn!("ignoring unsupported or damaged VDM bake reference");
+                }
+            }
             b"OMPH" => match decode_morph(&raw) {
                 Some(saved) => scene.oxymorph = Some(saved),
                 None => log::warn!("ignoring unsupported or damaged OxyMorph session"),
@@ -1948,6 +2009,14 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         if scene.live_boolean.is_none() {
             log::warn!("ignoring unsupported or damaged Live Boolean setup");
         }
+    }
+    if scene
+        .vdm_base
+        .as_ref()
+        .is_some_and(|base| !scene.pieces.get(base.piece as usize).is_some_and(|piece| base.matches(&piece.mesh)))
+    {
+        log::warn!("ignoring VDM bake reference that does not match its saved target");
+        scene.vdm_base = None;
     }
     // No `PIEC` sections is an empty scene, not a damaged file.
     Ok(scene)
@@ -3598,6 +3667,40 @@ mod tests {
     }
 
     #[test]
+    fn vdm_reference_is_optional_and_bound_to_the_original_topology_and_uvs() {
+        use crate::vdm::SavedVdmBase;
+        let mut scene = sample();
+        let mut plane = primitives::plane(8, 2.0).to_data();
+        let legacy = encode(&scene);
+        assert!(decode(&legacy).unwrap().vdm_base.is_none());
+        scene.vdm_base = Some(SavedVdmBase {
+            piece: 1,
+            signature: SavedVdmBase::signature(&plane),
+            positions: plane.positions.clone(),
+        });
+        plane.positions[0].y += 0.2;
+        scene.pieces[1].mesh = plane;
+        let bytes = encode(&scene);
+        let saved = decode(&bytes).unwrap();
+        assert_eq!(saved.vdm_base, scene.vdm_base);
+        let offset = bytes.windows(4).rposition(|tag| tag == b"VDMB").unwrap();
+        let mut damaged = bytes.clone();
+        damaged[offset + 20] ^= 0x80;
+        let recovered = decode(&damaged).unwrap();
+        assert!(recovered.vdm_base.is_none());
+        assert_eq!(recovered.pieces, saved.pieces);
+        let mut skipped = bytes;
+        skipped[offset..offset + 4].copy_from_slice(b"SKIP");
+        assert_eq!(decode(&skipped).unwrap().pieces, saved.pieces);
+        scene.pieces[1].mesh.triangles[0].swap(1, 2);
+        assert!(decode(&encode(&scene)).unwrap().vdm_base.is_none());
+        let mesh = &mut scene.pieces[1].mesh;
+        mesh.triangles[0].swap(1, 2);
+        mesh.uv = vec![[glam::Vec2::ZERO; 3]; mesh.triangles.len()];
+        assert!(decode(&encode(&scene)).unwrap().vdm_base.is_none());
+    }
+
+    #[test]
     fn an_oxymorph_section_is_optional_and_damage_leaves_pieces_readable() {
         use crate::{MorphBinding, MorphCamera, MorphView, SavedMorph};
         use oxy_mesh::morph::{MixBrush, MixWeight};
@@ -4083,6 +4186,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         }
     }
@@ -4148,6 +4252,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let bytes = encode(&data);
@@ -4200,6 +4305,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PLYC").count(), 1);
@@ -4237,6 +4343,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PLYC").count(), 0);
@@ -4309,6 +4416,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"STRK").count(), 1);
@@ -4384,6 +4492,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"CRSE").count(), 1);
@@ -4435,6 +4544,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PINS").count(), 1);
@@ -4459,6 +4569,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"PINS").count(), 0);
@@ -4584,6 +4695,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBE").count(), 1);
@@ -4638,6 +4750,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBX").count(), 1);
@@ -4699,6 +4812,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBC").count(), 1);
@@ -4732,6 +4846,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert!(!bytes.windows(4).any(|w| w == b"TUBC"));
@@ -4780,6 +4895,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TUBP").count(), 1);
@@ -4848,6 +4964,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"TPRC").count(), 1);
@@ -4875,6 +4992,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert!(!bytes.windows(4).any(|w| w == b"TPRC"));
@@ -5009,6 +5127,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let bytes = encode(&scene);
@@ -5050,6 +5169,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         let mut reopened = decode(&bytes).unwrap().pieces.remove(0).into_piece();
@@ -5092,6 +5212,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let bytes = encode(&scene);
@@ -5138,6 +5259,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let bytes = encode(&scene);
@@ -5203,6 +5325,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let points_at_theirs = |p: &Piece| {
@@ -5225,6 +5348,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let bytes = encode(&saved);
@@ -5285,6 +5409,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         });
         assert_eq!(bytes.windows(4).filter(|w| w == b"MATL").count(), 1);
@@ -5444,6 +5569,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let bytes = encode(&scene);

@@ -9,6 +9,7 @@ pub mod autosave;
 pub mod cameras;
 pub mod format;
 pub mod live_boolean;
+pub mod vdm;
 pub mod viewport;
 
 use glam::{Mat4, Vec3};
@@ -873,6 +874,7 @@ pub struct SceneData {
     pub references: Vec<ReferenceImage>,
     pub cameras: cameras::ShotCameras,
     pub oxymorph: Option<SavedMorph>,
+    pub vdm_base: Option<vdm::SavedVdmBase>,
     pub live_boolean: Option<live_boolean::Setup<u32>>,
     pub viewport: Option<viewport::SavedViewport>,
     pub viewport_appearance: Option<viewport::SavedAppearance>,
@@ -1160,6 +1162,7 @@ impl Scene {
             references: self.references.clone(),
             cameras: self.cameras.clone(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: self
                 .live_boolean
                 .as_ref()

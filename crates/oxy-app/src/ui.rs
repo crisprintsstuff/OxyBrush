@@ -31,6 +31,7 @@ pub enum UiAction {
     /// Load a grayscale image as a brush alpha.
     LoadAlpha,
     LoadVdmExr,
+    BakeVdmExr,
     LoadSurfaceNoiseAlpha,
     LoadReference,
     LoadVertexPaintImage,
@@ -1071,6 +1072,9 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     }
     if std::mem::take(&mut ed.request_load_vdm) {
         action = Some(UiAction::LoadVdmExr);
+    }
+    if std::mem::take(&mut ed.request_bake_vdm) {
+        action = Some(UiAction::BakeVdmExr);
     }
     if std::mem::take(&mut ed.request_export_alpha) {
         action = Some(UiAction::ExportAlpha);
@@ -8217,6 +8221,40 @@ fn stroke_section(ui: &mut Ui, ed: &mut Editor) {
         ui.label("Spray");
         tips::hover(ui.add(crate::widgets::Bar(egui::Slider::new(&mut ed.spray, 0.0..=1.0))), plain::SPRAY);
         ui.end_row();
+    });
+    egui::CollapsingHeader::new("Bake VDM").show(ui, |ui| {
+        if ui.button("Capture flat base").on_hover_text("Capture the selected plane before sculpting.").clicked() {
+            crate::vdm_bake::capture(ed);
+        }
+        if let Some(base) = &ed.vdm_base {
+            ui.label(&base.name);
+            match base.radius(ed.vdm_bake_resolution) {
+                Ok(radius) => ui.small(format!("Match at radius {radius}, strength 1 and Constant falloff.")),
+                Err(message) => ui.small(message),
+            };
+            ui.horizontal(|ui| {
+                ui.label("Longest side");
+                egui::ComboBox::from_id_salt("vdm_bake_resolution")
+                    .selected_text(format!("{} px", ed.vdm_bake_resolution))
+                    .show_ui(ui, |ui| {
+                        for size in crate::vdm_bake::RESOLUTIONS {
+                            ui.selectable_value(&mut ed.vdm_bake_resolution, size, format!("{size} px"));
+                        }
+                    });
+            });
+            ui.checkbox(&mut ed.vdm_bake_fade, "Fade edges").on_hover_text(
+                "Soften the outer 5% to blend the stamp into another surface. Leave off to preserve border detail.",
+            );
+        } else {
+            ui.small("Capture a flat Plane before sculpting. Keep its topology and UVs unchanged.");
+        }
+        if ui
+            .add_enabled(crate::vdm_bake::ready(ed), egui::Button::new("Bake EXR…"))
+            .on_disabled_hover_text("Select the captured plane at its original topology and UV layout.")
+            .clicked()
+        {
+            ed.request_bake_vdm = true;
+        }
     });
     ui.add_space(6.0);
     brush_pressure_curves(ui, ed);
