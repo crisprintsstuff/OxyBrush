@@ -55,8 +55,29 @@ recipes, the memory budget limits how many maps remain editable.
 - Confirm preview cancel restores the mesh and commit is one Undo step.
 - Reject invalid input while keeping the previously loaded map.
 
-## Follow-up
+## Baking a sculpted plane
 
-Bake a stamp from a sculpted UV-mapped plane. Define the baked map's local
-frame, sampling and border treatment, then verify a bake/import round trip
-before adding map storage to portable brush presets.
+Select the built-in Plane or a flat rectangle with a single, unmirrored
+rectangular UV island. Choose **Stroke > Bake VDM > Capture flat base**.
+The reference accepts up to two million vertices and two million triangles.
+Sculpt without changing topology or UVs. The optional `VDMB` project
+section saves the original positions with a piece index and topology/UV
+signature. Older readers can skip this section. Reopening and recovery
+remap the base into the loaded mesh's vertex order.
+
+Choose a longest side from 256 to 2048 pixels and **Bake EXR…**. Each
+vertex's displacement is measured from its captured position in the
+plane's right, up and normal directions, divided by the stamp radius.
+This is half the diagonal, adjusted when the pixel aspect ratio rounds
+so the brush still covers the entire plane.
+Sampling the original UV triangles retains sideways movement even where
+the sculpt folds over itself. The built-in plane uses X and −Z without
+adding UVs to the mesh.
+
+For a matching stamp, use a flat target of the same size. Align the view
+with the plane's axes and click its center at the displayed model radius
+with strength 1, Constant falloff, full pressure, symmetry off and no mask.
+The baker compensates for bilinear filtering where vertices have distinct
+texels. For dense detail, choose at least two pixels per grid interval.
+Detail finer than the output resolution can soften. **Fade edges** is off
+by default and tapers the outer 5% to zero when enabled.

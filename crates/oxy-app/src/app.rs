@@ -146,6 +146,7 @@ enum DialogReply {
     LoadAlpha { doc_id: u64, imported: Option<Result<crate::alpha_library::Imported, String>> },
     LoadSurfaceNoiseAlpha { doc_id: u64, imported: Option<Result<oxy_sculpt::Alpha, String>> },
     LoadVdmExr(Option<Result<crate::vdm_import::Loaded, String>>),
+    BakeVdmExr { request: crate::vdm_bake::Request, path: Option<PathBuf> },
     ExportAlpha(Option<PathBuf>),
     ImportBrush(Option<PathBuf>),
     ExportBrush { preset: oxy_sculpt::BrushPreset, path: Option<PathBuf> },
@@ -1864,6 +1865,19 @@ impl App {
                     DialogReply::LoadVdmExr(path.map(|path| crate::vdm_import::load(&path)))
                 });
             }
+            UiAction::BakeVdmExr => {
+                if self.dialog_active {
+                    return;
+                }
+                let Some(request) = crate::vdm_bake::request(ed) else { return };
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .add_filter("Vector displacement EXR", &["exr", "EXR"])
+                    .set_file_name("vdm-stamp.exr");
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.save_file(), move |path| DialogReply::BakeVdmExr { request, path });
+            }
             UiAction::ExportAlpha => {
                 if self.dialog_active {
                     return;
@@ -2118,6 +2132,9 @@ impl App {
                     Ok(vdm) => self.editor.set_vdm_stamp(vdm),
                     Err(error) => self.editor.status = format!("Could not load VDM EXR: {error}"),
                 },
+                DialogReply::BakeVdmExr { request, path: Some(path) } => {
+                    crate::vdm_bake::start(&mut self.editor, request, path);
+                }
                 DialogReply::ExportBrush { preset, path: Some(p) } => {
                     let ext = oxy_sculpt::preset::EXTENSION;
                     let p = if p.extension().is_none() { p.with_extension(ext) } else { p };

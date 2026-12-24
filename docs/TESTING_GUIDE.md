@@ -216,6 +216,23 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## VDM baking
+
+1. Add a Plane with 64 segments. In **Stroke > Bake VDM**, capture its flat
+   base. Raise one side, carve the other and pull detail sideways. Include a
+   sharp peak and an off-center feature near the edge.
+2. Save and reopen the project. Bake a 256 px EXR with **Fade edges** off.
+   Verify that exporting leaves the sculpt and undo list unchanged. Check
+   that switching pieces or remeshing prevents baking against a stale base.
+3. Load that EXR and click once on the center of an identical flat plane,
+   viewed from above with X to the right. Use the displayed radius in model
+   units, strength 1, Constant falloff, full pressure, no mask and no
+   symmetry. Compare direction, height, borders and overhangs. Undo and redo.
+   Repeat with **Fade edges** enabled to check for a neutral rim.
+4. Run `cargo test --locked -p oxy-app --bin oxybrush -- vdm_bake --nocapture`.
+   For the 512-segment plane run
+   `cargo test --locked -p oxy-app --bin oxybrush -- vdm_bake_dense_plane --ignored --nocapture`.
+
 ## Vector displacement stamps
 
 1. On a dense sphere, turn on Living strokes and save stroke data with the project.

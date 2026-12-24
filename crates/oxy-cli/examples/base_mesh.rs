@@ -54,6 +54,7 @@ fn main() {
         viewport_appearance: None,
         matcap_color: Default::default(),
         oxymorph: None,
+        vdm_base: None,
         live_boolean: None,
     };
     oxy_doc::format::save(&scene, std::path::Path::new(out)).expect("save");

@@ -277,6 +277,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let mut scene = scene;
@@ -349,6 +350,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
 
@@ -424,6 +426,7 @@ mod tests {
             viewport_appearance: None,
             matcap_color: Default::default(),
             oxymorph: None,
+            vdm_base: None,
             live_boolean: None,
         };
         let origin = PathBuf::from("/tmp/project_one.oxb");
