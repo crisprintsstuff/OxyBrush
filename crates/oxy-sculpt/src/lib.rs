@@ -14,6 +14,7 @@ mod paint_jitter;
 pub mod preset;
 pub mod recipe;
 mod smooth;
+pub mod vdm;
 pub mod wire;
 
 pub use alpha::{Alpha, BuiltinAlpha, wrap_pm1};
@@ -773,6 +774,12 @@ fn along_normal(drag: Vec3, normal: Vec3, view: Vec3) -> Vec3 {
 }
 
 impl Dab {
+    fn oriented_stamp(self, up: Vec3, angle: f32) -> Self {
+        let n = self.normal;
+        let up = (up - n * up.dot(n)).try_normalize().unwrap_or_else(|| n.any_orthonormal_vector());
+        Self { tangent: up.cross(n), bitangent: up, ..self }.rotated(angle)
+    }
+
     /// This dab copied by a symmetry transform `m` about the point `origin`
     /// (the symmetry centre): positions are mirrored or rotated about it,
     /// directions by `m` alone.
@@ -1219,7 +1226,21 @@ impl Stroke {
         if let Some(segment) = &self.pending_segment {
             events.push(segment.recipe_event(segment.placed));
         }
-        Some(StrokeRecipe {
+        Some(self.recipe_with_events(events))
+    }
+
+    /// Record a single VDM stamp and the signed map that reproduces it.
+    pub fn vdm_recipe(&self, sample: StrokeSample, map: Arc<vdm::VdmMap>, up: Vec3, angle: f32) -> StrokeRecipe {
+        let mut recipe = self.recipe_with_events(vec![RecipeEvent::Stamp { sample, repeats: 1 }]);
+        recipe.alpha = None;
+        recipe.settings.also_paint = false;
+        recipe.settings.rgb_strength = None;
+        recipe.vdm = Some(recipe::VdmStampRecipe { map, up, angle });
+        recipe
+    }
+
+    fn recipe_with_events(&self, events: Vec<RecipeEvent>) -> StrokeRecipe {
+        StrokeRecipe {
             settings: self.settings,
             invert: self.invert,
             symmetry: self.symmetry,
@@ -1232,8 +1253,9 @@ impl Stroke {
             rotate_jitter_seed: self.rotate_jitter_seed,
             legacy_alpha: self.legacy_alpha,
             alpha: self.alpha.clone(),
+            vdm: None,
             events,
-        })
+        }
     }
 
     /// Seed for alpha rotate jitter (independent of spray).

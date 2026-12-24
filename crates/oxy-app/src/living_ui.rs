@@ -252,7 +252,9 @@ fn edit_section(ui: &mut egui::Ui, ed: &mut Editor) {
         return;
     }
     let Some(mut recipe) = ed.living_edit_recipe().cloned() else { return };
-    ui.label(RichText::new(format!("Edit {}", recipe.settings.kind.label())).strong());
+    let vdm = recipe.vdm.is_some();
+    let label = if vdm { "VDM stamp" } else { recipe.settings.kind.label() };
+    ui.label(RichText::new(format!("Edit {label}")).strong());
     ui.label(RichText::new("Later strokes stay as they are. Esc cancels.").weak().small());
     if ed.living.part_of_stroke(id).is_some_and(|p| ed.living.linked_partner(p).is_some()) {
         ui.label(
@@ -261,38 +263,42 @@ fn edit_section(ui: &mut egui::Ui, ed: &mut Editor) {
                 .small(),
         );
     }
-    let is_editing_path = ed.curve.as_ref().is_some_and(|c| c.living_stroke == Some(id));
-    ui.horizontal(|ui| {
-        let btn_text = if is_editing_path { "Done editing path" } else { "Edit path" };
-        if ui
-            .selectable_label(is_editing_path, btn_text)
-            .on_hover_text("Show this stroke's path as a curve with points on the model. Drag points to reshape it, click to add one, Alt+click to remove one. Esc cancels.")
-            .clicked()
-        {
-            if is_editing_path {
-                ed.accept_living_curve(id);
-            } else {
-                let _ = ed.living_open_path_edit(id);
+    if !vdm {
+        let is_editing_path = ed.curve.as_ref().is_some_and(|c| c.living_stroke == Some(id));
+        ui.horizontal(|ui| {
+            let btn_text = if is_editing_path { "Done editing path" } else { "Edit path" };
+            if ui
+                .selectable_label(is_editing_path, btn_text)
+                .on_hover_text("Show this stroke's path as a curve with points on the model. Drag points to reshape it, click to add one, Alt+click to remove one. Esc cancels.")
+                .clicked()
+            {
+                if is_editing_path {
+                    ed.accept_living_curve(id);
+                } else {
+                    let _ = ed.living_open_path_edit(id);
+                }
             }
-        }
-        if is_editing_path {
-            ui.label(RichText::new("Drag curve handles on model").weak().small());
-        }
-    });
+            if is_editing_path {
+                ui.label(RichText::new("Drag curve handles on model").weak().small());
+            }
+        });
+    }
     ui.add_space(2.0);
     egui::Grid::new(format!("stroke_edit_{id}")).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-        ui.label("Brush");
-        egui::ComboBox::from_id_salt("stroke_edit_brush").selected_text(recipe.settings.kind.label()).show_ui(
-            ui,
-            |ui| {
-                for kind in BrushKind::ALL.into_iter().filter(|kind| stroke_brush_editable(*kind)) {
-                    if ui.selectable_value(&mut recipe.settings.kind, kind, kind.label()).clicked() {
-                        ed.living_edit_setting(StrokeSetting::Brush(kind), false);
+        if !vdm {
+            ui.label("Brush");
+            egui::ComboBox::from_id_salt("stroke_edit_brush").selected_text(recipe.settings.kind.label()).show_ui(
+                ui,
+                |ui| {
+                    for kind in BrushKind::ALL.into_iter().filter(|kind| stroke_brush_editable(*kind)) {
+                        if ui.selectable_value(&mut recipe.settings.kind, kind, kind.label()).clicked() {
+                            ed.living_edit_setting(StrokeSetting::Brush(kind), false);
+                        }
                     }
-                }
-            },
-        );
-        ui.end_row();
+                },
+            );
+            ui.end_row();
+        }
         ui.label("Direction");
         ui.horizontal(|ui| {
             if ui.selectable_label(!recipe.invert, "Raise").clicked() {
@@ -324,6 +330,9 @@ fn edit_section(ui: &mut egui::Ui, ed: &mut Editor) {
             },
         );
         ui.end_row();
+        if vdm {
+            return;
+        }
         ui.label("Alpha");
         let current = recipe.alpha.as_ref().map(|stamp| stamp.alpha.name.clone()).unwrap_or_else(|| "None".into());
         let names: Vec<String> = ed.alphas.iter().map(|alpha| alpha.name.clone()).collect();

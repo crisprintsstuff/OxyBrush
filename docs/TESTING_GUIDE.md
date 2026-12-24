@@ -216,6 +216,23 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## Vector displacement stamps
+
+1. On a dense sphere, turn on Living strokes and save stroke data with the project.
+   In **Stroke > Load VDM EXR…**, choose an asymmetric signed RGB float EXR
+   with a neutral border. Confirm Draw and VDM stamp are selected. Try a bad
+   file and check that the last good map still works.
+2. Click off center. Undo and drag right, then up from the same point.
+   The hit stays fixed. Distance sizes the footprint and a quarter turn
+   rotates both the image and lateral movement. Escape restores the surface.
+3. Enable pressure for size and strength. Increase then release pressure.
+   The committed stamp should equal the peak preview. Try mirroring across X,
+   radial copies and a masked patch. Check a single Undo and Redo.
+4. Save, move the EXR away and reopen the project. Edit the stroke strength,
+   undo and redo. Check that the signed detail and orientation survive.
+   For the automated million-triangle round trip run
+   `cargo test --locked -p oxy-app --bin oxybrush -- vdm_dense_mesh --ignored --nocapture --test-threads=1`.
+
 ## Fur Twist and Braid
 
 1. Grow a long coat on a closed sculpt. Create four small nearby locks. Curve a guide, choose **Twist**, change **Turns** and reverse the direction. Cancel and verify that the guide is unchanged. Repeat and apply.
