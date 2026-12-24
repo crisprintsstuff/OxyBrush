@@ -99,6 +99,12 @@ applies to saved projects.
 3. Save and reopen the `.oxb` with Living strokes enabled. Check both layer names, strengths and eye toggles. Change the original and verify the copy stays put.
 4. Repeat on a piece with subdivision levels.
 
+## Wireframe controls
+
+1. Right-click the wireframe icon. Enable the overlay, enter **35%** and choose **Electric Cyan**. The popup stays open and outlines the selected swatch.
+2. Click outside the popup, then open **Wireframe settings** from Find command. Check the same color and opacity. Reset the color and toggle the overlay with **Shift+W**.
+3. Enable wireframe on an active piece above 10 million triangles. Check the limit message, then select a smaller piece and check that the message clears.
+
 ## Preview tint
 
 1. Choose a scene Matcap and a different Matcap for one piece. Open a new primitive from **Pieces > Add**. Toggle **Preview tint** off. Check the scene shading and wireframe, then cancel.
