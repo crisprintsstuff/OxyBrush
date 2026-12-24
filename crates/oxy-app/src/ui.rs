@@ -7954,6 +7954,8 @@ fn brush_section(ui: &mut Ui, ed: &mut Editor) {
                 },
             );
             ui.end_row();
+            crate::widgets::preview_tint_checkbox(ui, &mut ed.modeling_preview_tint);
+            ui.end_row();
         }
     });
     // Stay closed by default — Accumulate is on for clay brushes, so tying

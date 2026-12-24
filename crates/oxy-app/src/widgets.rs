@@ -22,6 +22,11 @@ const CLAY_EDGE: Color32 = Color32::from_rgb(0xF2, 0xC2, 0xA4);
 #[allow(dead_code)]
 const GHOST: Color32 = Color32::from_gray(150);
 
+pub(crate) fn preview_tint_checkbox(ui: &mut Ui, enabled: &mut bool) {
+    ui.checkbox(enabled, "Preview tint")
+        .on_hover_text("Tint primitive, Tube and OxySpheres previews blue. Turn off to see their viewport material.");
+}
+
 /// One-line explanation of each brush, shown in tooltips.
 pub fn brush_description(k: BrushKind) -> &'static str {
     match k {

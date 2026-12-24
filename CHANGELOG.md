@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Preview tint** lets you switch between blue and material shading in Add Primitive, Insert Primitive, Tube and OxySpheres. The four tools share one saved preference.
 - **Stroke > Mode > Space** fills fast sweeps with spaced dabs, including after pen-up. Freehand spreads its available dabs across fast moves to keep up with the pointer. Both preserve sampled pressure and commit one undo step.
 - **Atelier** is an optional theme with workspace tabs, contextual tools, command search and a tabbed brush inspector. Choose it under Preferences > Appearance > Themes. Existing preferences and the Graphite default stay in place.
 - **Mesh > Subdivide and project…** adds one to five finer levels and fits each to the source surface. Check the triangle count, protect areas with a mask and optionally transfer vertex color. Undo restores the previous stack in one step.

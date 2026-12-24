@@ -99,6 +99,13 @@ applies to saved projects.
 3. Save and reopen the `.oxb` with Living strokes enabled. Check both layer names, strengths and eye toggles. Change the original and verify the copy stays put.
 4. Repeat on a piece with subdivision levels.
 
+## Preview tint
+
+1. Choose a scene Matcap and a different Matcap for one piece. Open a new primitive from **Pieces > Add**. Toggle **Preview tint** off. Check the scene shading and wireframe, then cancel.
+2. Select **Insert Primitive**. Check that **Preview tint** is off in the brush settings. Drag on the piece and check its own material, color and wireframe.
+3. Draw a Tube and switch between adding to the piece and making a new piece. Check that the preview follows the destination material.
+4. Quit and reopen the app. Start OxySpheres with the tint still off. Keep the spheres as a piece, give it a different material, and edit it again. Check the piece material, then turn tint on and confirm the blue shading returns in all four tools.
+
 ## Freehand and Space strokes
 
 1. Enable Living strokes. Select Draw with no alpha and 0.15 spacing on a dense mesh.
