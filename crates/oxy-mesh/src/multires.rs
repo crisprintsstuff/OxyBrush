@@ -594,7 +594,11 @@ impl Multires {
                 lvl.details = lvl.positions.iter().zip(&new_smooth).map(|(p, s)| *p - *s).collect();
             }
         }
-        for j in k + 1..self.levels.len() {
+        self.rebuild_higher_positions();
+    }
+
+    fn rebuild_higher_positions(&mut self) {
+        for j in self.active + 1..self.levels.len() {
             let smooth = self.smooth_from(j);
             let lvl = &mut self.levels[j];
             if lvl.details.is_empty() {
@@ -634,6 +638,14 @@ impl Multires {
                 lvl.details = lvl.positions.iter().zip(&smooth).map(|(p, s)| *p - *s).collect();
             }
         }
+    }
+
+    /// Install a same-topology projection on the active level. Keep the
+    /// coarser positions and rebuild finer positions with their stored detail.
+    /// PRECONDITION: `self.is_bound_to(mesh)`.
+    pub fn set_projected_positions(&mut self, mesh: &Mesh) {
+        self.set_active_positions(mesh);
+        self.rebuild_higher_positions();
     }
 
     /// The base level's positions (in base order).
@@ -2547,6 +2559,31 @@ mod tests {
         let mid_r: Vec<f32> = mid.iter().map(|p| p.length()).collect();
         let mid_spread = mid_r.iter().cloned().fold(0.0, f32::max) - mid_r.iter().cloned().fold(f32::MAX, f32::min);
         assert!(spread < mid_spread * 0.5, "Loop {spread} vs midpoint {mid_spread}");
+    }
+
+    #[test]
+    fn projected_detail_preserves_the_cage_and_fine_displacements() {
+        let base = primitives::icosphere(1, 1.0);
+        let mut stack = Multires::new(&base);
+        let data = stack.add_level(&base);
+        let middle = rebuild(&mut stack, data);
+        let data = stack.add_level(&middle);
+        let mut fine = rebuild(&mut stack, data);
+        fine.positions[0] += Vec3::Y * 0.2;
+        stack.set_active_positions(&fine);
+        let data = stack.set_level(&fine, 1);
+        let mut middle = rebuild(&mut stack, data);
+        let old = stack.clone();
+        for p in &mut middle.positions {
+            *p += Vec3::X;
+        }
+        stack.set_projected_positions(&middle);
+        assert_eq!(stack.base_positions(), old.base_positions());
+        assert!(!old.levels[2].details.is_empty());
+        assert_eq!(stack.levels[2].details, old.levels[2].details);
+        for (a, b) in stack.levels[2].positions.iter().zip(&old.levels[2].positions) {
+            assert!(a.distance(*b + Vec3::X) < 1e-5);
+        }
     }
 
     #[test]
