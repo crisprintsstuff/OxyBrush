@@ -1079,7 +1079,11 @@ impl Editor {
         let scene = &doc.scene;
         let history = &doc.history;
         doc.living.strokes.retain(|s| {
-            let Some(p) = scene.index_of(s.piece).map(|i| &scene.pieces[i]) else { return false };
+            let Some(p) = scene.get(s.piece) else {
+                // Undoing Duplicate or Paste temporarily removes the whole piece.
+                // Its strokes belong to the insertion entry and return on Redo.
+                return s.undone && history.can_redo_id(s.entry);
+            };
             if p.mesh.topology_version() != s.topology || p.mesh.vertex_count() != s.points {
                 if s.listed() && !baked.contains(&p.name) {
                     baked.push(p.name.clone());
