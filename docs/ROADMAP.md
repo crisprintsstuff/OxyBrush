@@ -6,6 +6,8 @@
 > Effort is part-time weeks for one experienced contributor and is an
 > estimate, not a promise.
 >
+> [Editable fur locks](rfcs/0059-surface-fur.md#editable-locks) on Stable. Last updated 2026-12-24.
+>
 > [Freehand and Space strokes](TESTING_GUIDE.md#freehand-and-space-strokes) on Stable. Last updated 2026-12-24.
 >
 > [Atelier](rfcs/0091-atelier.md) adds an optional desktop workspace theme on Stable. Last updated 2026-12-23.
@@ -46,7 +48,7 @@
 | **Fur color** | ✅ [Gradient center and spread](rfcs/0059-surface-fur.md#coat-gradients) with live preview, Undo and optional project settings. Updated 2026-12-24. |
 | **Viewport materials** | [RFC 0058](rfcs/0058-transmissive-materials.md) adds per-piece Clear Glass and procedural Frosted Glass with optional thickness-based tint and exit refraction. [Glass materials guide](guides/viewport-glass.md) |
 | **Cloth sculpting (Beta)** | [RFC 0065](rfcs/0065-cloth-sculpting.md) adds pinned draping, a local Cloth Brush, contact against multiple mesh pieces and an adjustable ground plane, and optional area and volume retention. |
-| **Surface fur** | [RFC 0059](rfcs/0059-surface-fur.md) supports [grooming beyond the silhouette](TESTING_GUIDE.md#fur-strand-picking), saved grooming, **Rebind coat** after remeshing, adaptive density per pane, and **Bake for print** for solid tufts. |
+| **Surface fur** | [RFC 0059](rfcs/0059-surface-fur.md) supports [grooming beyond the silhouette](TESTING_GUIDE.md#fur-strand-picking), [editable fur locks](TESTING_GUIDE.md#editable-fur-locks), saved grooming, **Rebind coat** after remeshing, adaptive density per pane, and **Bake for print** for solid tufts. |
 | **Done** | Phases 0, 1 and 2 (first pass), release packaging, Phase 3 items 3.1–3.4, subdivision levels (3.5, first part), touch layout (3.7, first part), performance passes (3.6: stroke coalescing, dab budgeting, Rayon GPU & geometry acceleration), interface pass, Phase 4 items (Python plugin system, local MCP agent, keymap editor & presets, vertex color, transform gizmo & posing, Kelvinlet brushes, mask extract, themes & appearance, wireframe overlay, viewport background, focal length, autosave control), pipeline basics (glTF/GLB, PLY, LOD chains, CLI), OxyCharacter round trip (linked documents, Send back, `VMAP` exact vertex mapping), and native ZBrush (.ztl, .zpr) multi-subtool import |
 | **Next** | Phase 3 leftovers — stencils (3.3), SIMD kernels and culling for 10M triangles (3.6), iPad (3.8–3.10). Phase 4 — incremental dynamic detail, materials per region, and more projection options |
 | **Open from earlier phases** | Pen pressure verification on Windows Ink and Linux tablets |

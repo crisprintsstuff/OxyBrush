@@ -360,6 +360,11 @@ impl Change {
             Change::Fur { coat, .. } => {
                 32 + coat.as_ref().map_or(0, |coat| {
                     coat.roots.len() * std::mem::size_of::<oxy_mesh::fur::Root>()
+                        + coat
+                            .locks
+                            .iter()
+                            .map(|lock| std::mem::size_of_val(lock) + std::mem::size_of_val(&*lock.roots))
+                            .sum::<usize>()
                         + coat.rebind_source.as_deref().map_or(0, std::mem::size_of_val)
                         + coat.lengths.as_deref().map_or(0, std::mem::size_of_val)
                         + coat.groom.as_ref().map_or(0, |groom| {
@@ -1021,6 +1026,22 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fur_history_counts_the_lock_and_its_member_indices() {
+        use oxy_mesh::{
+            RayHit, Vec3,
+            fur::{Coat, Settings},
+        };
+        let mesh = oxy_mesh::primitives::plane(8, 2.0);
+        let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
+        let bytes = |c: &Coat| Change::Fur { piece: 1, coat: Some(c.clone().into()) }.bytes();
+        let before = bytes(&coat);
+        let hit = RayHit { t: 1.0, point: Vec3::ZERO, triangle: 0, normal: Vec3::Y };
+        let index = coat.add_lock(&mesh, hit, 0.35).unwrap();
+        let lock = &coat.locks[index];
+        assert_eq!(bytes(&coat) - before, std::mem::size_of_val(lock) + lock.roots.len() * 4);
+    }
 
     #[test]
     fn undo_leaves_a_mesh_rebuilt_outside_history_alone() {

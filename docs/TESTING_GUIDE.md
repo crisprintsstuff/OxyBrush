@@ -216,6 +216,13 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## Editable fur locks
+
+1. Grow and comb a coat on a sphere. Mask a patch and hide some faces. Choose **Materials > Fur > Locks > New lock** and click across the boundary. Check that hidden faces, fully masked roots and the far side stay out of the lock.
+2. Drag to lay the lock. Check the guide and neighboring strands. Press Esc during a drag to cancel it, then again to finish editing. Create a second lock over part of the first and check that each strand belongs to at most one lock.
+3. Pick each lock from the list, change its direction and undo and redo. Remove one lock and check that its strands follow the underlying groom again. Undo the removal.
+4. Save and reopen the `.oxb`. Check each lock's strand count and direction. Remesh, save while the coat is paused, reopen and choose **Rebind coat**. Check the surviving locks and undo and redo the rebind.
+
 ## Fur strand picking
 
 1. Grow long fur on a sphere. Start **Comb** at a tip outside the silhouette and drag sideways. Undo and redo the stroke. Drag away from the coat to orbit.

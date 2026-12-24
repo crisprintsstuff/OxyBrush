@@ -3282,6 +3282,10 @@ impl Editor {
         }
         if self.fur_comb_active() && !(self.fur_brushes_active() && self.brush_roles().ctrl) {
             let action = self.keymap.nav_action(NavButton::Left, self.active_modifiers());
+            if action.is_none() && self.place_fur_lock(p) {
+                self.drag = Drag::None;
+                return;
+            }
             self.drag = if action.is_none()
                 && let Some(stroke) = self.start_fur_comb(p)
             {
@@ -17621,6 +17625,55 @@ mod tests {
     }
 
     #[test]
+    fn fur_lock_creation_laying_and_undo_work_from_viewport_input() {
+        use oxy_mesh::fur::{Coat, Settings};
+
+        let mut e = editor();
+        let piece = e.scene.active_mut();
+        piece.fur = Some(Arc::new(Coat::generate(&piece.mesh.to_data(), Settings::for_span(2.0))));
+        e.brush_radius_pt = 80.0;
+        let center = e.camera.project(Vec3::ZERO, e.canvas_size()).unwrap();
+        e.toggle_fur_lock_picker();
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        let picked = e.scene.active().fur.as_ref().unwrap().clone();
+        assert_eq!(picked.locks.len(), 1);
+        assert!(picked.locks[0].roots.len() > 1);
+        assert!(picked.lock_guide(&e.scene.active().mesh, 0).is_some());
+
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(center - Vec2::X * 32.0);
+        e.cancel_drag();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&picked));
+        e.pointer_moved(center);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(center + Vec2::new(48.0, 8.0));
+        e.pointer_up();
+        let laid = e.scene.active().fur.as_ref().unwrap().clone();
+        assert_ne!(laid.locks[0].direction, Vec2::ZERO);
+        assert_eq!(laid.locks[0].roots, picked.locks[0].roots);
+        e.undo();
+        assert_eq!(e.scene.active().fur.as_ref().unwrap(), &picked);
+        e.undo();
+        assert!(e.scene.active().fur.as_ref().unwrap().locks.is_empty());
+        e.redo();
+        e.redo();
+
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&laid));
+        let path = std::env::temp_dir().join(format!("oxy-fur-locks-{}.oxb", std::process::id()));
+        format::save(&e.scene_data(), &path).unwrap();
+        let saved = format::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let reopened = Scene::from_data(saved).unwrap();
+        let restored = reopened.active().fur.as_ref().unwrap();
+        assert_eq!(restored.locks, laid.locks);
+        let guide = laid.lock_guide(&e.scene.active().mesh, 0).unwrap();
+        let restored_guide = restored.lock_guide(&reopened.active().mesh, 0).unwrap();
+        assert!(guide.into_iter().zip(restored_guide).all(|(a, b)| a.distance(b) < 1e-5));
+    }
+
+    #[test]
     fn fur_color_changes_are_undoable_without_replacing_the_coat() {
         use oxy_mesh::fur::{Coat, Colors, Settings};
 
@@ -17822,13 +17875,18 @@ mod tests {
         let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
         coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
         assert!(coat.comb(mesh, Vec3::new(-0.25, 0.0, 1.0), Vec3::new(0.25, 0.0, 1.0), Vec3::Z, 0.35, 1.0));
+        let hit = oxy_mesh::RayHit { point: Vec3::Z, normal: Vec3::Z, t: 1.0, triangle: 0 };
+        let index = coat.add_lock(mesh, hit, 0.35).unwrap();
+        assert!(coat.lay_lock(mesh, index, Vec2::ZERO, Vec3::X, 0.35));
         e.scene.active_mut().fur = Some(Arc::new(coat));
         e.remesh_active();
         wait_job(&mut e);
         let paused = e.scene.active().fur.as_ref().unwrap();
         assert!(!paused.fits(&e.scene.active().mesh));
         assert!(paused.rebind_source.is_some());
+        assert!(paused.locks[index].rebind_heading.dot(Vec3::X) > 0.9);
         let data = format::decode(&format::encode(&e.scene_data())).unwrap();
+        assert_eq!(data.pieces[0].fur.as_ref().unwrap().locks, paused.locks);
         let mut reopened = editor();
         reopened.scene = Scene::from_data(data).unwrap();
         let piece = reopened.scene.active();
@@ -17843,6 +17901,9 @@ mod tests {
         assert!(rebound.fits(&piece.mesh), "{}", reopened.status);
         assert!(rebound.groom.as_ref().unwrap().is_combed());
         assert!(rebound.roots.len() >= paused.roots.len() * 9 / 10);
+        assert_eq!(rebound.locks.len(), 1);
+        let [base, tip] = rebound.lock_guide(&piece.mesh, index).unwrap();
+        assert!((tip - base).dot(Vec3::X) > 0.0);
         assert_eq!(piece.mesh.triangles, triangles);
         reopened.undo();
         assert_eq!(reopened.scene.active().fur.as_ref(), Some(&paused));

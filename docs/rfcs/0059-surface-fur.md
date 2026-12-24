@@ -1,6 +1,6 @@
 # RFC 0059 — Surface fur
 
-- **Status:** Viewport coats, guide combing, Grab/Smooth/Pinch grooming, local strand length edits, adaptive preview density, rebinding, and print baking implemented
+- **Status:** Viewport coats, editable locks, guide combing, Grab/Smooth/Pinch grooming, local strand length edits, adaptive preview density, rebinding, and print baking implemented
 - **Scope:** Short groomable coats on sculpt pieces.
 
 ## Workflow
@@ -89,6 +89,27 @@ tools edit roots directly. A press clear of the coat leaves orbit available.
 Use **Scissors**, **Razor**, or **Extend** to trim, shave, or regrow a patch. Local lengths save in the optional `FTR1` section and survive rebinding. Both the viewport and print bake use the edited strands.
 
 Coats support up to 60,000 strands and the panel shows when the cap is reached. Coats above 20,000 strands use the optional `FUR2` section. Earlier versions can open the sculpt and skip the dense coat.
+
+## Editable locks
+
+Choose **Materials > Fur > Locks > New lock** and click the sculpt. A lock
+collects unassigned roots within the brush radius on that side of the surface.
+Hidden faces and fully masked roots are excluded. Each coat supports up to 32
+locks. The nearest eligible root anchors the guide.
+
+Drag on the sculpt to lay the selected lock in its anchor's tangent plane.
+The strands retain their individual roots and lengths. A lock with a direction
+overrides the underlying groom for its members in the preview, strand picker
+and print bake. **Remove lock** reveals the underlying groom. Creation, each
+completed drag and removal have separate undo steps. Press Esc during a drag
+to cancel it or when idle to exit. Choose a saved lock to resume editing.
+
+The optional `FLK1` section records the coat topology signature, member
+indices, anchor, tangent direction and heading for rebinding. Older readers
+can skip it. Invalid lock data leaves the coat and base groom available.
+**Rebind coat** keeps matched members and uses a surviving member as the
+anchor if necessary. Locks with no matches disappear. Growing a fresh coat
+replaces the previous locks.
 
 ## Preview density
 
