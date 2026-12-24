@@ -227,6 +227,18 @@ increase on duplication and a separate vertex buffer on the first edit.
 Hide faces on one copy and check that the other stays intact.
 Process memory is collected in the background and may be unavailable.
 
+On a large piece, check **Viewport page cache** in the report. Zoom in,
+pan to the other side and return. Check for holes, stale colors and missing
+wire edges. Sculpt across a page boundary on a duplicate, undo, then
+compare both pieces in split view. Export a saved camera facing away from
+the active pane. Check its full frame and shadows from off-screen geometry.
+Visible pages take priority over the 512 MiB target per piece. Shadows and
+transformed instances can keep every page resident.
+
+Run `cargo test -p oxy-render --lib -- --ignored --test-threads=1` with
+a Vulkan adapter to compare full and paged rendering under small device
+limits, including a stroke and Undo.
+
 For navigation issues, run `oxybrush --profile-navigation`, orbit or zoom,
 then copy the report. The 95th percentile covers CPU redraw through present
 for up to 512 camera changes in the current view. This measures CPU time,

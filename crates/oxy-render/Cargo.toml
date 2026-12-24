@@ -19,6 +19,9 @@ rayon.workspace = true
 # Validates the WGSL shaders in tests without a GPU (pure Rust, part of wgpu).
 naga = { version = "30", features = ["wgsl-in"] }
 pollster.workspace = true
+oxy-doc.workspace = true
+oxy-history.workspace = true
+oxy-sculpt.workspace = true
 
 [lints]
 workspace = true

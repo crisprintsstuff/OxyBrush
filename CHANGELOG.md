@@ -20,6 +20,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Changed
 
+- **Dense mesh viewport.** Large pieces can span several GPU buffers. The viewport loads the sections needed by both panes and can release off-screen sections as you navigate. Pieces with a single face group use less color memory.
 - **Mesh > Project detail** and **Project onto…** preserve subdivision levels. Coarser levels stay in place and finer levels keep their sculpted detail. Undo restores the whole stack in one step.
 
 ## [5.6.1] - 2026-12-22

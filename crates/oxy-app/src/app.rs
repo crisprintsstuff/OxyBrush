@@ -1020,6 +1020,43 @@ impl App {
         // wireframe, so the surface in front hides the edges behind it.
         let poly_wire = ed.poly_wire_piece();
         let all_wires = ed.view.wireframe && ed.view.wireframe_opacity > 0.001;
+        let pane_cams = ed.pane_cameras().map(|camera| *camera);
+        let shot = ed.shot_render(ed.canvas_full);
+        let pane_rects = if let Some((_, gate)) = shot {
+            vec![gate]
+        } else if compare.is_some() {
+            crate::oxymorph::ComparePane::ALL.map(|pane| pane.rect(ed.canvas_full)).to_vec()
+        } else if ed.split.is_split() {
+            crate::split_view::pane_rects(ed.split, ed.canvas_full, ed.split_ratio).to_vec()
+        } else {
+            vec![ed.canvas]
+        };
+        let light = &ed.view.lighting;
+        // A light can see geometry outside every viewport pane.
+        let needs_shadow_casters = light.enabled
+            && light.shadows
+            && light.lights.iter().any(|light| light.on && light.shadows && light.intensity > 0.0);
+        let mut frustums = Vec::new();
+        if !needs_shadow_casters {
+            for (i, rect) in pane_rects.iter().enumerate() {
+                let camera = if let Some((camera, _)) = shot {
+                    camera
+                } else if compare.is_some() {
+                    ed.camera
+                } else {
+                    pane_cams[i]
+                };
+                let aspect = (rect[2] / rect[3].max(1.0)).max(1e-3);
+                frustums.push(camera.view_projection(aspect));
+            }
+            if let Some(crate::snapshot::Source::Camera { shot, .. }) =
+                self.screenshot_request.as_ref().map(|request| &request.source)
+            {
+                let [width, height] = shot.output;
+                let aspect = (width as f32 / height.max(1) as f32).max(1e-3);
+                frustums.push(crate::shot_camera::raster_camera(shot).view_projection(aspect));
+            }
+        }
         for p in ed.scene.pieces.iter_mut() {
             if !shown(p) && !sources.contains(&p.id) {
                 continue;
@@ -1027,7 +1064,19 @@ impl App {
             let piece_wire = shown(p)
                 && (all_wires || Some(p.id) == poly_wire)
                 && p.mesh.triangle_count() <= oxy_render::MAX_WIREFRAME_TRIANGLES;
-            g.viewport.sync(&g.device, &g.queue, p.id, &mut p.mesh, hard_edge_angle, piece_wire);
+            let mesh_views = if sources.contains(&p.id) {
+                // Surface instances use their own transforms.
+                &[][..]
+            } else {
+                frustums.as_slice()
+            };
+            g.viewport.sync_view(
+                &g.device,
+                &g.queue,
+                p.id,
+                &mut p.mesh,
+                oxy_render::MeshView { split_angle_deg: hard_edge_angle, wireframe: piece_wire, frustums: mesh_views },
+            );
             if let Some([a, _]) = compare {
                 compare_items[if p.id == a { 0 } else { 2 }] = Some(oxy_render::DrawItem {
                     id: p.id,
@@ -1217,21 +1266,10 @@ impl App {
             },
             ..ed.view
         };
-        let pane_cams = ed.pane_cameras();
-        let shot = ed.shot_render(ed.canvas_full);
         if shot.is_some() {
             view_settings = crate::shot_camera::raster_settings(view_settings);
         }
         let compare_floor = (ed.floor_grid && compare.is_some()).then(|| ed.floor(&ed.camera));
-        let pane_rects = if let Some((_, gate)) = shot {
-            vec![gate]
-        } else if compare.is_some() {
-            crate::oxymorph::ComparePane::ALL.map(|pane| pane.rect(ed.canvas_full)).to_vec()
-        } else if ed.split.is_split() {
-            crate::split_view::pane_rects(ed.split, ed.canvas_full, ed.split_ratio).to_vec()
-        } else {
-            vec![ed.canvas]
-        };
         for (i, rect) in pane_rects.iter().enumerate() {
             if i > 0 {
                 // Submit before updating the shared viewport uniforms for the next camera.
@@ -1244,7 +1282,7 @@ impl App {
             } else if compare.is_some() {
                 (&ed.camera, compare_items[i].as_slice())
             } else {
-                (pane_cams[i], items.as_slice())
+                (&pane_cams[i], items.as_slice())
             };
             if compare.is_none() {
                 for (key, limit) in self.fur_preview.draw_limits(i, camera, rect[3]) {
