@@ -111,6 +111,27 @@ can skip it. Invalid lock data leaves the coat and base groom available.
 anchor if necessary. Locks with no matches disappear. Growing a fresh coat
 replaces the previous locks.
 
+### Multi-point guides
+
+Select a lock and choose **Edit points**. Drag a handle to bend that part of the
+guide. The root stays fixed. The tip can bend while keeping its height.
+**Insert point** splits a segment at its midpoint. **Remove point** joins the
+segments on either side of an interior point. Each completed edit records one
+undo step. A drag on the sculpt away from handles still lays the whole lock.
+
+A guide has two to eight points including the root and tip. Each stores
+normalized height and bend in the lock's plane. One cached ribbon per edited
+lock supplies the viewport geometry, with each strand's original root, width
+and length. Picking and print baking follow the same piecewise linear
+centerline. The print bake thickens and samples tufts at the chosen voxel
+resolution. The embedded base joins the first bend at the surface root.
+
+The optional `FLK2` section follows `FLK1` only when a lock has custom
+points. The reader checks the topology signature, lock count, anchors and
+point ranges before applying the profiles. Missing or damaged points leave
+the original locks and directions available. Rebinding transfers profiles
+with surviving locks.
+
 ## Preview density
 
 Each viewport pane uses the projected strand spacing and width near the front

@@ -55,6 +55,8 @@
 //! - `FCL1` (optional): sRGB root color and optional tip color for the latest piece.
 //! - `FCG1` (optional): gradient center and spread for that coat color.
 //! - `FLK1` (optional, follows the coat): member roots and guide directions of fur locks.
+//! - `FLK2` (optional, follows `FLK1`): topology and lock count, then anchor,
+//!   point count and height/bend pairs per lock. Zero points use the standard ribbon.
 //! - `FTR1` (optional, follows the coat): the topology signature and an edited length per root.
 //! - `FRB1` (optional, follows the coat): the prior surface point, normal,
 //!   and world guide heading of each paused coat root.
@@ -265,7 +267,7 @@
 //! file and renamed into place, so a crash never leaves a half-written project.
 
 use crate::{PieceData, SceneData};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use oxy_mesh::MeshData;
 use oxy_mesh::multires::Multires;
 use std::fmt;
@@ -436,6 +438,9 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
             }
             if !coat.locks.is_empty() {
                 sections.push((*b"FLK1", encode_fur_locks(coat)));
+                if coat.locks.iter().any(|lock| !lock.points.is_empty()) {
+                    sections.push((*b"FLK2", encode_fur_lock_points(coat)));
+                }
             }
             if let Some(lengths) = &coat.lengths {
                 let mut edited = Vec::with_capacity(8 + lengths.len() * 4);
@@ -1293,6 +1298,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let crc = r.u32()?;
         let morph = &tag == b"OMPH";
         let boolean = &tag == b"LBOL";
+        let fur_lock_points = &tag == b"FLK2";
         let fur_locks = &tag == b"FLK1";
         let fur_colors = &tag == b"FCL1";
         let fur_gradient = &tag == b"FCG1";
@@ -1306,6 +1312,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
             || fur_colors
             || fur_gradient
             || fur_locks
+            || fur_lock_points
             || camera_lights
             || boolean
             || viewport
@@ -1324,6 +1331,12 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
             continue;
         }
         if fur_locks && (raw_len > MAX_FUR_LOCK_BYTES || scene.pieces.last().is_none_or(|p| p.fur.is_none())) {
+            continue;
+        }
+        if fur_lock_points
+            && (raw_len > MAX_FUR_LOCK_POINT_BYTES
+                || !scene.pieces.last().and_then(|p| p.fur.as_ref()).is_some_and(|coat| !coat.locks.is_empty()))
+        {
             continue;
         }
         if fur_colors && (!matches!(raw_len, 4 | 7) || scene.pieces.is_empty()) {
@@ -1691,6 +1704,13 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
             b"FLK1" => {
                 if let Some(coat) = scene.pieces.last_mut().and_then(|piece| piece.fur.as_mut())
                     && let Some(locks) = decode_fur_locks(&raw, coat)
+                {
+                    std::sync::Arc::make_mut(coat).locks = locks.into();
+                }
+            }
+            b"FLK2" => {
+                if let Some(coat) = scene.pieces.last_mut().and_then(|piece| piece.fur.as_mut())
+                    && let Some(locks) = decode_fur_lock_points(&raw, coat)
                 {
                     std::sync::Arc::make_mut(coat).locks = locks.into();
                 }
@@ -2644,9 +2664,47 @@ fn decode_fur_locks(raw: &[u8], coat: &oxy_mesh::fur::Coat) -> Option<Vec<oxy_me
         let direction = glam::Vec2::new(r.f32().ok()?, r.f32().ok()?);
         let rebind_heading = glam::Vec3::new(r.f32().ok()?, r.f32().ok()?, r.f32().ok()?);
         let roots = (0..roots).map(|_| r.u32().ok()).collect::<Option<_>>()?;
-        locks.push(Lock { anchor, roots, direction, rebind_heading });
+        locks.push(Lock { anchor, roots, direction, rebind_heading, points: Vec::new() });
     }
     (r.remaining() == 0 && valid_locks(&locks, coat.roots.len())).then_some(locks)
+}
+
+const MAX_FUR_LOCK_POINT_BYTES: u64 = (12 + oxy_mesh::fur::MAX_LOCKS * (8 + 8 * oxy_mesh::fur::MAX_LOCK_POINTS)) as u64;
+
+fn encode_fur_lock_points(coat: &oxy_mesh::fur::Coat) -> Vec<u8> {
+    let mut raw = coat.topology.to_le_bytes().to_vec();
+    raw.extend((coat.locks.len() as u32).to_le_bytes());
+    for lock in &*coat.locks {
+        raw.extend(lock.anchor.to_le_bytes());
+        raw.extend((lock.points.len() as u32).to_le_bytes());
+        for point in &lock.points {
+            raw.extend(point.x.to_le_bytes());
+            raw.extend(point.y.to_le_bytes());
+        }
+    }
+    raw
+}
+
+fn decode_fur_lock_points(raw: &[u8], coat: &oxy_mesh::fur::Coat) -> Option<Vec<oxy_mesh::fur::Lock>> {
+    use oxy_mesh::fur::{MAX_LOCK_POINTS, valid_lock_points};
+    let mut r = Reader { data: raw, pos: 0 };
+    if r.u64().ok()? != coat.topology || r.u32().ok()? as usize != coat.locks.len() {
+        return None;
+    }
+    let mut locks = (*coat.locks).clone();
+    for lock in &mut locks {
+        let anchor = r.u32().ok()?;
+        let count = r.u32().ok()? as usize;
+        if anchor != lock.anchor || count > MAX_LOCK_POINTS {
+            return None;
+        }
+        let points = (0..count).map(|_| Some(Vec2::new(r.f32().ok()?, r.f32().ok()?))).collect::<Option<Vec<_>>>()?;
+        if !valid_lock_points(&points) {
+            return None;
+        }
+        lock.points = points;
+    }
+    (r.remaining() == 0).then_some(locks)
 }
 
 fn decode_fur_lengths(raw: &[u8], coat: &oxy_mesh::fur::Coat) -> Result<Vec<f32>> {
@@ -3576,12 +3634,31 @@ mod tests {
             roots: [0, 1, 2].into(),
             direction: glam::Vec2::new(0.5, 0.25),
             rebind_heading: glam::Vec3::X * 0.25,
+            points: vec![Vec2::ZERO, Vec2::new(0.4, -0.25), Vec2::new(1.0, 0.5)],
         }]
         .into();
         scene.pieces[0].fur = Some(coat.clone().into());
         let mut bytes = encode(&scene);
         let loaded = decode(&bytes).unwrap();
         assert_eq!(loaded.pieces[0].fur.as_deref(), Some(&coat));
+
+        let tag = bytes.windows(4).position(|w| w == b"FLK2").unwrap();
+        let mut damaged_points = bytes.clone();
+        damaged_points[tag + 20] ^= 1;
+        let fallback = decode(&damaged_points).unwrap();
+        let fallback = fallback.pieces[0].fur.as_ref().unwrap();
+        assert_eq!(fallback.locks[0].roots, coat.locks[0].roots);
+        assert_eq!(fallback.locks[0].direction, coat.locks[0].direction);
+        assert!(fallback.locks[0].points.is_empty());
+
+        scene.pieces[0].fur = Some(fallback.clone());
+        let legacy = encode(&scene);
+        assert!(!legacy.windows(4).any(|w| w == b"FLK2"));
+        assert_eq!(decode(&legacy).unwrap().pieces[0].fur.as_ref(), Some(fallback));
+
+        let mut invalid_points = encode_fur_lock_points(&coat);
+        invalid_points[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(decode_fur_lock_points(&invalid_points, &coat).is_none());
 
         let mut invalid = encode_fur_locks(&coat);
         invalid[44..48].copy_from_slice(&0u32.to_le_bytes()); // A repeated member.

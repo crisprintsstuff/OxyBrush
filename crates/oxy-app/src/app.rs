@@ -947,7 +947,9 @@ impl App {
                 || (compare.is_some() && ed.scene.get(id).is_some())
                 || (keep_navigation_preview && id == navigation_preview::DRAW_ID)
                 || kept_proxies.contains(&id)
-                || crate::fur::strand_host(id).is_some_and(|host| ed.scene.get(host).is_some_and(|p| p.fur.is_some()))
+                || crate::fur::strand_host(id)
+                    .and_then(|host| ed.scene.get(host)?.fur.as_deref())
+                    .is_some_and(|coat| crate::fur::keeps_strand_source(id, coat))
         });
         let active = ed.scene.try_active().map(|p| p.id).unwrap_or(0);
         // Pieces with their own material: give each distinct one a slot.
@@ -1260,7 +1262,9 @@ impl App {
             .collect();
         let fur_draws = self.fur_preview.draws(&hosts);
         for draw in &fur_draws {
-            g.viewport.sync(&g.device, &g.queue, draw.source, self.fur_preview.strand_mut(), hard_edge_angle, false);
+            if let Some(strand) = self.fur_preview.strand_mut(draw.source) {
+                g.viewport.sync(&g.device, &g.queue, draw.source, strand, hard_edge_angle, false);
+            }
         }
         draws.extend(fur_draws);
         let scatter_pending = ed.instance_scatter_pending();
@@ -1423,7 +1427,7 @@ impl App {
                 (&pane_cams[i], items.as_slice())
             };
             if compare.is_none() {
-                for (key, limit) in self.fur_preview.draw_limits(i, camera, rect[3]) {
+                for (key, limit) in self.fur_preview.draw_limits(Some(i), camera, rect[3]) {
                     g.viewport.set_instance_draw_limit(key, limit);
                 }
             }
@@ -1566,7 +1570,7 @@ impl App {
                 }
                 Source::Camera { shot, .. } => {
                     let camera = crate::shot_camera::raster_camera(shot);
-                    for (key, limit) in self.fur_preview.draw_limits(0, &camera, shot.output[1] as f32) {
+                    for (key, limit) in self.fur_preview.draw_limits(None, &camera, shot.output[1] as f32) {
                         g.viewport.set_instance_draw_limit(key, limit);
                     }
                     snapshot::render_camera(

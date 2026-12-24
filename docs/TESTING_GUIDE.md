@@ -216,6 +216,14 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## Curved fur guides
+
+1. Grow a long coat, select a lock in **Materials > Fur > Locks** and choose **Edit points**. Orbit until you can see the handles separately. Drag an interior point. Confirm that only the lock bends, with roots attached and trimmed strands still shorter.
+2. Cancel a drag with Esc. Insert and remove a point. Undo and redo each operation, then save and reopen the `.oxb`. Select the lock again and compare the guide and strands.
+3. Zoom out in one pane of a split view. Check that the edited lock remains visible. Use a length tool on a bend outside the silhouette.
+4. On a closed sculpt, use **Bake for print**. Compare the bend and tip of an isolated tuft with the guide. Expect thicker, less dense tufts. Undo the bake and check that the original guide is still editable.
+5. Remesh the source, save and reopen the paused coat, then rebind. Check the shape of each surviving guide.
+
 ## Editable fur locks
 
 1. Grow and comb a coat on a sphere. Mask a patch and hide some faces. Choose **Materials > Fur > Locks > New lock** and click across the boundary. Check that hidden faces, fully masked roots and the far side stay out of the lock.
