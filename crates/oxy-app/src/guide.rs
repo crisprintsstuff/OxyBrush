@@ -100,14 +100,15 @@ Everything in the palette is also in the menus; the palette just saves you looki
     },
     Topic {
         title: "Strokes, stabilizer and alphas",
-        keywords: "stroke mode freehand line stamp curve spline editable adjust hold fade taper spray lazy alpha texture pattern",
+        keywords: "stroke mode freehand space spacing line stamp curve spline editable adjust hold fade taper spray lazy alpha texture pattern",
         body: "Stroke mode (in the Stroke section) sets how a drag turns into dabs:\n\n\
-- Freehand follows the pointer.\n\
+- Freehand follows the pointer. It spreads the available dabs over fast moves on dense meshes.\n\
+- Space fills the path with spaced dabs and keeps the pressure you used. It can finish after pen-up. Undo removes the whole stroke.\n\
 - Line draws a straight line from where you press to where you release.\n\
 - Stamp places a single dab: drag out from where you press to size it (good with alphas).\n\
 - Curve draws a stroke that stays editable: drag its points to reshape it, click the curve to add a point, Alt+click a point to remove it. Drag the window by its title bar to move it. Size, strength and the Fade in / Fade out sliders update it live. Accept (Enter) applies it as one undo step, as does starting the next stroke; Cancel (Esc) discards it. You can orbit around it while it is open.\n\
-- In Freehand mode, hold the pen or mouse still for about half a second while drawing: a ring fills up at the cursor and the stroke becomes a curve; keep moving to extend it. Turn this off with Hold to adjust in the Stroke section, or tick Ask first to be asked each time.\n\
-- Edit > Last stroke can Replay the Freehand stroke you just made (stamp it again without undoing), or reopen it: Edit as curve (same brush, editable, Enter applies it), Use as Curve Move curve, or Use as tube path. Replay stays available until remesh or a new freehand stroke; Edit as curve works right after the stroke, even if you've turned the view since.\n\
+- In Freehand or Space mode, hold the pen or mouse still for about half a second while drawing: a ring fills up at the cursor and the stroke becomes a curve; keep moving to extend it. Turn this off with Hold to adjust in the Stroke section, or tick Ask first to be asked each time.\n\
+- Edit > Last stroke can Replay the Freehand or Space stroke you just made (stamp it again without undoing), or reopen it: Edit as curve (same brush, editable, Enter applies it), Use as Curve Move curve, or Use as tube path. Replay stays available until remesh or a new freehand stroke; Edit as curve works right after the stroke, even if you've turned the view since.\n\
 - While a curve is open, click a point to give it its own size and strength (a ring shows the size), tick Join the ends for a loop, and use Ctrl+Z / Ctrl+Shift+Z to undo and redo your curve edits.\n\n\
 The Spray slider scatters dabs around the stroke. The Stabilizer slider makes the brush trail behind the pointer for smooth, controlled lines. Alphas shape each dab: pick one in the Alpha section (built-ins include overlapping Scales, Snake scales, Diamond scales, Scale plate for Stamp, and Scale strip for Roll), or load your own PNG, JPEG, TIFF, WebP, or an 8- or 16-bit grayscale or RGB PSD with a saved composite.\n\
 - Tile wraps a seamless pattern inside each dab; Repeats sets how many periods fit across the brush.\n\
