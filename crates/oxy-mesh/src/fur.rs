@@ -64,6 +64,19 @@ pub struct CombSegment {
     pub normal: Vec3,
 }
 
+/// The brush path and the footprint used to select guide or strand indices.
+pub struct GroomSweep {
+    pub segment: CombSegment,
+    /// Strand hits index the guide array for sculpting and the root array for length edits.
+    pub strand_weights: Option<Vec<f32>>,
+}
+
+impl From<CombSegment> for GroomSweep {
+    fn from(segment: CombSegment) -> Self {
+        Self { segment, strand_weights: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Coat {
     pub settings: Settings,
@@ -75,7 +88,7 @@ pub struct Coat {
 }
 
 /// Local strand length changes that leave the binding and groom intact.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LengthTool {
     Scissors,
     Razor,
@@ -155,17 +168,30 @@ fn guide_offset(point: Vec3, segment: &CombSegment, swept: bool) -> Vec3 {
     segment.from + motion * amount - point
 }
 
-/// An anchored or swept brush footprint uses the root's position and side of the sculpt.
-fn guide_weight(pose: Frame, segment: &CombSegment, radius: f32, swept: bool) -> f32 {
-    if pose.normal.dot(segment.normal) <= 0.25 {
-        return 0.0;
+impl GroomSweep {
+    fn weight(&self, index: usize, point: Vec3, normal: Vec3, radius: f32, swept: bool) -> f32 {
+        if let Some(weights) = &self.strand_weights {
+            return weights.get(index).copied().unwrap_or(0.0);
+        }
+        if normal.dot(self.segment.normal) <= 0.25 {
+            return 0.0;
+        }
+        let u = (guide_offset(point, &self.segment, swept).length() / radius).min(1.0);
+        (1.0 - u).powi(2) * (1.0 + 2.0 * u)
     }
-    let u = (guide_offset(pose.point, segment, swept).length() / radius).min(1.0);
-    (1.0 - u).powi(2) * (1.0 + 2.0 * u)
 }
 
 fn groom_dab_amount(sweep: &CombSegment, radius: f32) -> f32 {
     (sweep.from.distance(sweep.to) / radius * 3.0).clamp(0.16, 0.55)
+}
+
+fn blend_comb_direction(direction: &mut Vec2, target: Vec2, weight: f32) -> bool {
+    let next = direction.lerp(target, weight);
+    let changed = next.distance_squared(*direction) > 1e-8;
+    if changed {
+        *direction = next;
+    }
+    changed
 }
 
 fn guide_mask(root: &Root, mesh: &Mesh) -> f32 {
@@ -445,10 +471,25 @@ impl Coat {
                 }
             }
             let Some((weight, target)) = best else { continue };
-            let next = direction.lerp(target, weight);
-            if next.distance_squared(*direction) > 1e-8 {
-                *direction = next;
-                changed = true;
+            changed |= blend_comb_direction(direction, target, weight);
+        }
+        changed
+    }
+
+    /// Comb the guides reached through the rendered strands. Each vector
+    /// encodes the sweep heading and its normalized influence.
+    pub fn comb_strand_guides(&mut self, mesh: &Mesh, headings: &[Vec3]) -> bool {
+        let Some(groom) = &mut self.groom else { return false };
+        let mut changed = false;
+        for ((&id, direction), &heading) in groom.guide_roots.iter().zip(&mut groom.directions).zip(headings) {
+            let weight = heading.length();
+            let root = &self.roots[id as usize];
+            if weight <= 1e-6 || mesh.hidden()[root.triangle as usize] {
+                continue;
+            }
+            let Some(pose) = frame(root, &mesh.positions, &mesh.normals, &mesh.triangles) else { continue };
+            if let Some(target) = pose.local(heading).try_normalize() {
+                changed |= blend_comb_direction(direction, target, weight.min(1.0));
             }
         }
         changed
@@ -459,7 +500,7 @@ impl Coat {
     pub fn grab_guides(
         &mut self,
         mesh: &Mesh,
-        sweeps: &[CombSegment],
+        sweeps: &[GroomSweep],
         initial: &Groom,
         radius: f32,
         strength: f32,
@@ -470,7 +511,8 @@ impl Coat {
         }
         let length = (self.settings.length * 0.64).max(1e-6);
         let mut changed = false;
-        for ((&id, direction), &start) in groom.guide_roots.iter().zip(&mut groom.directions).zip(&initial.directions) {
+        let guides = groom.guide_roots.iter().zip(&mut groom.directions).zip(&initial.directions);
+        for (index, ((&id, direction), &start)) in guides.enumerate() {
             let root = &self.roots[id as usize];
             if mesh.hidden()[root.triangle as usize] {
                 continue;
@@ -478,14 +520,14 @@ impl Coat {
             let Some(pose) = frame(root, &mesh.positions, &mesh.normals, &mesh.triangles) else { continue };
             let Some((sweep, weight)) = sweeps
                 .iter()
-                .map(|s| (s, guide_weight(pose, s, radius, false)))
+                .map(|s| (s, s.weight(index, pose.point, pose.normal, radius, false)))
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .filter(|(_, w)| *w > 0.0)
             else {
                 continue;
             };
             let influence = weight * strength.clamp(0.0, 1.0) * (1.0 - guide_mask(root, mesh));
-            let delta = pose.local(sweep.to - sweep.from) * (influence / length);
+            let delta = pose.local(sweep.segment.to - sweep.segment.from) * (influence / length);
             let heading = (start + delta).clamp_length_max(1.0);
             if heading.distance_squared(*direction) > 1e-8 {
                 *direction = heading;
@@ -497,7 +539,7 @@ impl Coat {
 
     /// Average each swept footprint in world space before updating any guide.
     /// Masked guides help define that average, while their own headings stay fixed.
-    pub fn smooth_guides(&mut self, mesh: &Mesh, sweeps: &[CombSegment], radius: f32, strength: f32) -> bool {
+    pub fn smooth_guides(&mut self, mesh: &Mesh, sweeps: &[GroomSweep], radius: f32, strength: f32) -> bool {
         let Some(groom) = &mut self.groom else { return false };
         if !radius.is_finite() || radius <= 0.0 || strength <= 0.0 {
             return false;
@@ -519,25 +561,29 @@ impl Coat {
                 let (sum, weight) = poses
                     .iter()
                     .zip(&groom.directions)
-                    .filter_map(|(pose, direction)| {
+                    .enumerate()
+                    .filter_map(|(index, (pose, direction))| {
                         let pose = (*pose)?;
-                        let w = guide_weight(pose, sweep, radius, true);
+                        let w = sweep.weight(index, pose.point, pose.normal, radius, true);
                         (w > 0.0).then(|| (pose.world(*direction) * w, w))
                     })
                     .fold((Vec3::ZERO, 0.0), |(sum, weight), (value, w)| (sum + value, weight + w));
                 (weight > 0.0).then(|| {
-                    let amount = groom_dab_amount(sweep, radius);
+                    let amount = groom_dab_amount(&sweep.segment, radius);
                     (sweep, sum / weight, amount)
                 })
             })
             .collect();
 
         let mut changed = false;
-        for ((&id, direction), pose) in groom.guide_roots.iter().zip(&mut groom.directions).zip(poses) {
+        let guides = groom.guide_roots.iter().zip(&mut groom.directions).zip(poses);
+        for (index, ((&id, direction), pose)) in guides.enumerate() {
             let Some(pose) = pose else { continue };
             let Some((target, weight)) = averages
                 .iter()
-                .map(|(sweep, average, amount)| (*average, *amount * guide_weight(pose, sweep, radius, true)))
+                .map(|(sweep, average, amount)| {
+                    (*average, *amount * sweep.weight(index, pose.point, pose.normal, radius, true))
+                })
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .filter(|(_, w)| *w > 0.0)
             else {
@@ -555,15 +601,15 @@ impl Coat {
 
     /// Lean guide tips toward the nearest point along the brush path. Each
     /// guide responds to the strongest symmetry copy in a dab.
-    pub fn pinch_guides(&mut self, mesh: &Mesh, sweeps: &[CombSegment], radius: f32, strength: f32) -> bool {
+    pub fn pinch_guides(&mut self, mesh: &Mesh, sweeps: &[GroomSweep], radius: f32, strength: f32) -> bool {
         let Some(groom) = &mut self.groom else { return false };
         if !radius.is_finite() || radius <= 0.0 || strength <= 0.0 {
             return false;
         }
         let length = (self.settings.length * 0.64).max(1e-6);
-        let sweeps: Vec<_> = sweeps.iter().map(|sweep| (sweep, groom_dab_amount(sweep, radius))).collect();
+        let sweeps: Vec<_> = sweeps.iter().map(|sweep| (sweep, groom_dab_amount(&sweep.segment, radius))).collect();
         let mut changed = false;
-        for (&id, direction) in groom.guide_roots.iter().zip(&mut groom.directions) {
+        for (index, (&id, direction)) in groom.guide_roots.iter().zip(&mut groom.directions).enumerate() {
             let root = &self.roots[id as usize];
             if mesh.hidden()[root.triangle as usize] {
                 continue;
@@ -571,13 +617,13 @@ impl Coat {
             let Some(pose) = frame(root, &mesh.positions, &mesh.normals, &mesh.triangles) else { continue };
             let Some((sweep, weight)) = sweeps
                 .iter()
-                .map(|&(sweep, amount)| (sweep, guide_weight(pose, sweep, radius, true) * amount))
+                .map(|&(sweep, amount)| (sweep, sweep.weight(index, pose.point, pose.normal, radius, true) * amount))
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .filter(|(_, weight)| *weight > 0.0)
             else {
                 continue;
             };
-            let target = (pose.local(guide_offset(pose.point, sweep, true)) / length).clamp_length_max(1.0);
+            let target = (pose.local(guide_offset(pose.point, &sweep.segment, true)) / length).clamp_length_max(1.0);
             let influence = weight * strength.clamp(0.0, 1.0) * (1.0 - guide_mask(root, mesh));
             let heading = direction.lerp(target, influence);
             if heading.distance_squared(*direction) > 1e-8 {
@@ -588,11 +634,11 @@ impl Coat {
         changed
     }
 
-    /// Edit rooted strand lengths on the same visible surface as the dab.
+    /// Edit lengths at the roots selected by a surface or strand sweep.
     pub fn edit_lengths(
         &mut self,
         mesh: &Mesh,
-        sweeps: &[CombSegment],
+        sweeps: &[GroomSweep],
         radius: f32,
         strength: f32,
         tool: LengthTool,
@@ -623,12 +669,9 @@ impl Coat {
                 let tri = mesh.triangles[root.triangle as usize];
                 let point = interpolate(tri, root.weights, &mesh.positions);
                 let normal = interpolate(tri, root.weights, &mesh.normals).try_normalize()?;
-                let u = sweeps
-                    .iter()
-                    .filter(|sweep| normal.dot(sweep.normal) > 0.25)
-                    .map(|sweep| guide_offset(point, sweep, true).length() / radius)
-                    .fold(1.0, f32::min);
-                let influence = (1.0 - u).powi(2) * (1.0 + 2.0 * u) * strength * (1.0 - protection);
+                let weight =
+                    sweeps.iter().map(|sweep| sweep.weight(index, point, normal, radius, true)).fold(0.0, f32::max);
+                let influence = weight * strength * (1.0 - protection);
                 if influence <= 0.0 {
                     return None;
                 }
@@ -661,6 +704,12 @@ impl Coat {
     /// Called after checking the topology signature. Hidden faces are filtered
     /// at draw time so toggling visibility keeps the same roots.
     pub fn transforms(&self, mesh: &Mesh) -> Vec<Mat4> {
+        self.strand_transforms(mesh).map(|(_, transform)| transform).collect()
+    }
+
+    /// Visible strand transforms with their original root indices, even when earlier
+    /// roots are hidden or shaved. Picking must follow the same curves as drawing.
+    pub fn strand_transforms(&self, mesh: &Mesh) -> impl Iterator<Item = (usize, Mat4)> {
         let settings = self.settings;
         let groom = self.groom.as_ref().filter(|g| g.is_combed());
         let guide_world: Vec<Vec3> = groom.map_or_else(Vec::new, |groom| {
@@ -677,47 +726,45 @@ impl Coat {
                 })
                 .collect()
         });
-        self.roots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, root)| {
-                let length =
-                    self.lengths.as_ref().map_or_else(|| settings.strand_length(root), |lengths| lengths[index]);
-                if length <= 0.0 || mesh.hidden().get(root.triangle as usize).copied()? {
-                    return None;
+        self.roots.iter().enumerate().filter_map(move |(index, root)| {
+            let length = self.lengths.as_ref().map_or_else(|| settings.strand_length(root), |lengths| lengths[index]);
+            if length <= 0.0 || mesh.hidden().get(root.triangle as usize).copied()? {
+                return None;
+            }
+            let tri = mesh.triangles[root.triangle as usize];
+            let mut up = interpolate(tri, root.weights, &mesh.normals).try_normalize()?;
+            let spin = std::f32::consts::TAU * instances::random(settings.seed, root.key, 8);
+            let (sin, cos) = spin.sin_cos();
+            let tangent = up.any_orthonormal_vector();
+            let bitangent = up.cross(tangent);
+            let mut forward = tangent * cos + bitangent * sin;
+            if let Some(groom) = groom {
+                let influence = &groom.influences[index];
+                let mut flow: Vec3 = influence
+                    .guides
+                    .iter()
+                    .zip(influence.weights)
+                    .map(|(&guide, weight)| guide_world[guide as usize] * weight)
+                    .sum();
+                flow -= up * flow.dot(up);
+                if let Some(heading) = flow.try_normalize() {
+                    let lean = flow.length().min(1.0);
+                    forward = forward.lerp(heading, lean).normalize_or(heading);
+                    up = up.lerp(heading, 0.64 * lean).normalize();
+                    forward = (forward - up * forward.dot(up)).normalize_or(bitangent);
                 }
-                let tri = mesh.triangles[root.triangle as usize];
-                let mut up = interpolate(tri, root.weights, &mesh.normals).try_normalize()?;
-                let spin = std::f32::consts::TAU * instances::random(settings.seed, root.key, 8);
-                let (sin, cos) = spin.sin_cos();
-                let tangent = up.any_orthonormal_vector();
-                let bitangent = up.cross(tangent);
-                let mut forward = tangent * cos + bitangent * sin;
-                if let Some(groom) = groom {
-                    let influence = &groom.influences[index];
-                    let mut flow: Vec3 = influence
-                        .guides
-                        .iter()
-                        .zip(influence.weights)
-                        .map(|(&guide, weight)| guide_world[guide as usize] * weight)
-                        .sum();
-                    flow -= up * flow.dot(up);
-                    if let Some(heading) = flow.try_normalize() {
-                        let lean = flow.length().min(1.0);
-                        forward = forward.lerp(heading, lean).normalize_or(heading);
-                        up = up.lerp(heading, 0.64 * lean).normalize();
-                        forward = (forward - up * forward.dot(up)).normalize_or(bitangent);
-                    }
-                }
-                let right = up.cross(forward);
-                Some(Mat4::from_cols(
+            }
+            let right = up.cross(forward);
+            Some((
+                index,
+                Mat4::from_cols(
                     (right * settings.width).extend(0.0),
                     (up * length).extend(0.0),
                     (forward * length).extend(0.0),
                     interpolate(tri, root.weights, &mesh.positions).extend(1.0),
-                ))
-            })
-            .collect()
+                ),
+            ))
+        })
     }
 }
 
@@ -791,7 +838,7 @@ mod tests {
         let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
         coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
         let start = coat.groom.as_ref().unwrap().clone();
-        let sweeps = [CombSegment { from: Vec3::ZERO, to: Vec3::X * 0.15, normal: Vec3::Y }];
+        let sweeps = [CombSegment { from: Vec3::ZERO, to: Vec3::X * 0.15, normal: Vec3::Y }.into()];
         assert!(coat.grab_guides(&mesh, &sweeps, &start, 0.65, 1.0));
         let grabbed = coat.groom.as_ref().unwrap().clone();
         mesh.mask.fill(1.0);
@@ -807,7 +854,7 @@ mod tests {
         let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
         coat.groom = coat.bind_groom(&mesh.positions, &mesh.normals, &mesh.triangles);
         let start = coat.groom.clone().unwrap();
-        let sweep = CombSegment { from: -Vec3::Z * 0.45, to: Vec3::Z * 0.45, normal: Vec3::Y };
+        let sweep = CombSegment { from: -Vec3::Z * 0.45, to: Vec3::Z * 0.45, normal: Vec3::Y }.into();
         let then = std::time::Instant::now();
         assert!(coat.pinch_guides(&mesh, std::slice::from_ref(&sweep), 0.42, 1.0));
         eprintln!("Fur Pinch on {} guides: {:?}", start.guide_roots.len(), then.elapsed());
@@ -818,7 +865,7 @@ mod tests {
         for (&index, &heading) in groom.guide_roots.iter().zip(&groom.directions) {
             let root = &coat.roots[index as usize];
             let pose = frame(root, &mesh.positions, &mesh.normals, &mesh.triangles).unwrap();
-            let offset = guide_offset(pose.point, &sweep, true);
+            let offset = guide_offset(pose.point, &sweep.segment, true);
             if offset.length() >= 0.42 {
                 assert_eq!(heading, Vec2::ZERO);
             } else if heading != Vec2::ZERO {
@@ -836,7 +883,7 @@ mod tests {
         let roots = coat.roots.clone();
         let root = &roots[0];
         let point = interpolate(mesh.triangles[root.triangle as usize], root.weights, &mesh.positions);
-        let sweep = [CombSegment { from: point, to: point, normal: Vec3::Y }];
+        let sweep = [CombSegment { from: point, to: point, normal: Vec3::Y }.into()];
         let original_length = coat.settings.strand_length(root);
         let short = original_length * 0.5;
         let time = std::time::Instant::now();
@@ -867,7 +914,7 @@ mod tests {
         let mut coat = Coat::generate(&original.to_data(), Settings::for_span(2.0));
         coat.groom = coat.bind_groom(&original.positions, &original.normals, &original.triangles);
         assert!(coat.comb(&original, -Vec3::X * 0.35, Vec3::X * 0.35, Vec3::Y, 0.35, 1.0));
-        let sweep = [CombSegment { from: -Vec3::X * 0.35, to: Vec3::X * 0.35, normal: Vec3::Y }];
+        let sweep = [CombSegment { from: -Vec3::X * 0.35, to: Vec3::X * 0.35, normal: Vec3::Y }.into()];
         assert!(coat.edit_lengths(&original, &sweep, 0.35, 0.7, LengthTool::Scissors, 0.02));
         coat.remember_surface(&original);
         let before = coat.transforms(&original);
