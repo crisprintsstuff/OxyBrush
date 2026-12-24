@@ -12,6 +12,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 - **Alpha > Mid Value** sets a neutral gray so Draw and Inflate can raise and carve with the same stamp. Presets and editable strokes remember the value.
 - **Tools > Measure…** shows distances, signed axis offsets and angles on visible surfaces. Snap to vertices and read the same measurement in either split view, using the scene scale and your choice of millimetres or inches.
 - **Pieces > Duplicate** copies editable sculpt layers with their names, strengths and visibility. Edits on one piece leave the other unchanged, including after saving and reopening a project.
+- **Duplicate memory use.** Identical copies share viewport geometry until you edit them. Performance reports count shared GPU buffers once.
 - **Matcap color…** in Materials lets you preview tint and brightness on the whole scene or one piece. Apply records one undoable edit and the next project save keeps the adjustment.
 - Desktop projects now restore both working cameras, split layout, divider, active pane, lights, scene Matcap and shading when you reopen an `.oxb` or recover an autosave. Older projects use your viewport preferences.
 - Dock Size, Strength and Focal shift independently. Save and switch named workspace profiles from Custom, or transfer the current arrangement with layout export and import.

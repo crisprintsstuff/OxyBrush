@@ -7814,6 +7814,7 @@ impl Editor {
         self.pointer_up();
         self.living_end_drag();
         let started = std::time::Instant::now();
+        let shared_copy = mirror_axis.is_none().then(|| self.scene.active_mut().mesh.clone_for_viewport());
         let src = self.scene.active();
         let mut multires = src.multires.clone();
         let reflection = mirror_axis.map(|axis| Vec3::ONE - 2.0 * axis.vector());
@@ -7838,7 +7839,7 @@ impl Editor {
             // Stroke deltas and subdivision bindings index the current mesh.
             // Rebuilding from MeshData can reorder the vertices.
             let (strokes, groups) = self.living.copy_for_piece(src);
-            (src.mesh.clone(), strokes, groups)
+            (shared_copy.expect("ordinary duplicate has a mesh copy"), strokes, groups)
         };
         let base = if reflection.is_some() { format!("{} (mirror)", src.name) } else { src.name.clone() };
         let symmetry_center = src.symmetry_center.map(|c| c * reflection.unwrap_or(Vec3::ONE));
@@ -23136,6 +23137,8 @@ Connections: {
 
             e.duplicate_active(None);
             let copy = e.scene.active().id;
+            let snapshot = e.scene.active().mesh.viewport_share().unwrap();
+            assert_eq!(e.scene.get(source).unwrap().mesh.viewport_share(), Some(snapshot));
             assert_ne!(copy, source);
             assert_eq!(e.scene.active().mesh.positions, hidden);
             let new_stroke = e.living.listed(copy)[0];
