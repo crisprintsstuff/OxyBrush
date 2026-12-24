@@ -138,25 +138,65 @@ pub struct App {
 enum DialogReply {
     Open(Option<PathBuf>),
     Import(Option<Vec<PathBuf>>),
-    Save { path: Option<PathBuf>, and_continue: bool },
+    Save {
+        path: Option<PathBuf>,
+        and_continue: bool,
+    },
     SaveAs(Option<PathBuf>),
     LoadMatcap(Option<PathBuf>),
-    LoadReference { doc_id: u64, imported: Option<Result<oxy_doc::ReferenceImage, String>> },
-    LoadVertexPaintImage { doc_id: u64, imported: Option<Result<oxy_doc::ReferenceImage, String>> },
-    LoadAlpha { doc_id: u64, imported: Option<Result<crate::alpha_library::Imported, String>> },
-    LoadSurfaceNoiseAlpha { doc_id: u64, imported: Option<Result<oxy_sculpt::Alpha, String>> },
+    LoadReference {
+        doc_id: u64,
+        imported: Option<Result<oxy_doc::ReferenceImage, String>>,
+    },
+    LoadVertexPaintImage {
+        doc_id: u64,
+        imported: Option<Result<oxy_doc::ReferenceImage, String>>,
+    },
+    LoadAlpha {
+        doc_id: u64,
+        imported: Option<Result<crate::alpha_library::Imported, String>>,
+    },
+    LoadSurfaceNoiseAlpha {
+        doc_id: u64,
+        imported: Option<Result<oxy_sculpt::Alpha, String>>,
+    },
+    LoadSvg {
+        doc_id: u64,
+        imported: Option<Result<Box<crate::svg_ui::Draft>, String>>,
+    },
+    LoadTextGeometry {
+        doc_id: u64,
+        draft_id: u64,
+        imported: Option<Result<crate::text_geometry_ui::InputFile, String>>,
+    },
     LoadVdmExr(Option<Result<crate::vdm_import::Loaded, String>>),
-    BakeVdmExr { request: crate::vdm_bake::Request, path: Option<PathBuf> },
+    BakeVdmExr {
+        request: crate::vdm_bake::Request,
+        path: Option<PathBuf>,
+    },
     ExportAlpha(Option<PathBuf>),
     ImportBrush(Option<Result<oxy_sculpt::BrushPreset, String>>),
     ExportBrush(Option<Result<PathBuf, String>>),
     ImportKeymap(Option<PathBuf>),
     ExportKeymap(Option<PathBuf>),
-    ImportLayout { profile: String, path: Option<PathBuf> },
-    ExportLayout { path: Option<PathBuf>, text: String },
+    ImportLayout {
+        profile: String,
+        path: Option<PathBuf>,
+    },
+    ExportLayout {
+        path: Option<PathBuf>,
+        text: String,
+    },
     Export(Option<PathBuf>),
-    ExportMorph { doc_id: u64, path: Option<PathBuf> },
-    ExportScreenshot { format: crate::snapshot::Format, source: crate::snapshot::Source, path: Option<PathBuf> },
+    ExportMorph {
+        doc_id: u64,
+        path: Option<PathBuf>,
+    },
+    ExportScreenshot {
+        format: crate::snapshot::Format,
+        source: crate::snapshot::Source,
+        path: Option<PathBuf>,
+    },
     RunScript(Option<PathBuf>),
     InstallAddon(Option<PathBuf>),
 }
@@ -919,6 +959,7 @@ impl App {
             || ed.tube.is_some()
             || ed.spheres.is_some()
             || ed.primitive_edit.is_some()
+            || ed.svg_draft.is_some()
             || ed.preview_in_place().is_some();
         // A curve stroke's preview is the whole piece with the stroke
         // applied: draw it in the piece's place, looking like the piece.
@@ -1642,6 +1683,9 @@ impl App {
         if let Some(a) = action.or(menu_action) {
             self.run_action(a);
         }
+        if std::mem::take(&mut self.editor.request_import_svg) {
+            self.run_action(UiAction::LoadSvg);
+        }
         if let Some(p) = self.editor.request_run_plugin.take() {
             self.run_python_script(&p);
         }
@@ -1852,6 +1896,40 @@ impl App {
                         imported: path.map(|path| crate::alpha_library::import(&path, dir.as_deref())),
                     });
                 }
+            }
+            UiAction::LoadSvg => {
+                if self.dialog_active {
+                    return;
+                }
+                let doc_id = ed.id;
+                let mut dialog = rfd::AsyncFileDialog::new().set_title("Extrude SVG").add_filter("SVG", &["svg"]);
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.pick_file(), move |path| DialogReply::LoadSvg {
+                    doc_id,
+                    imported: path.map(|path| crate::svg_ui::Draft::read(&path)),
+                });
+            }
+            UiAction::LoadTextGeometry(kind) => {
+                if self.dialog_active {
+                    return;
+                }
+                let Some(draft) = ed.svg_draft.as_ref() else { return };
+                let (doc_id, draft_id) = (ed.id, draft.id);
+                let (title, filter, extensions): (&str, &str, &[&str]) = match kind {
+                    crate::text_geometry_ui::FileKind::Text => ("Load text", "Plain text", &["txt"]),
+                    crate::text_geometry_ui::FileKind::Font => ("Open local font", "OpenType font", &["ttf", "otf"]),
+                };
+                let mut dialog = rfd::AsyncFileDialog::new().set_title(title).add_filter(filter, extensions);
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.pick_file(), move |path| DialogReply::LoadTextGeometry {
+                    doc_id,
+                    draft_id,
+                    imported: path.map(|path| kind.read(&path)),
+                });
             }
             UiAction::LoadVdmExr => {
                 if self.dialog_active {
@@ -2139,6 +2217,12 @@ impl App {
                     }
                     Err(e) => self.editor.status = e,
                 },
+                DialogReply::LoadSvg { doc_id, imported: Some(result) } => {
+                    crate::svg_ui::imported(&mut self.editor, doc_id, result);
+                }
+                DialogReply::LoadTextGeometry { doc_id, draft_id, imported: Some(result) } => {
+                    crate::text_geometry_ui::imported(&mut self.editor, doc_id, draft_id, result);
+                }
                 DialogReply::LoadVdmExr(Some(result)) => match result {
                     Ok(vdm) => self.editor.set_vdm_stamp(vdm),
                     Err(error) => self.editor.status = format!("Could not load VDM EXR: {error}"),

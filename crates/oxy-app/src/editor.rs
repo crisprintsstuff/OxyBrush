@@ -1638,6 +1638,7 @@ pub struct Editor {
     pub request_export_preset: Option<oxy_sculpt::BrushPreset>,
     /// Set by the UI: import a preset file.
     pub request_import_preset: bool,
+    pub(crate) request_import_svg: bool,
     /// The user's Recipe Box library (RFC 0026).
     pub parts_library: crate::parts::PartsLibrary,
     /// Where parts are saved; None in automated runs and tests.
@@ -2050,6 +2051,7 @@ impl Default for Editor {
             alpha_library: Vec::new(),
             request_export_preset: None,
             request_import_preset: false,
+            request_import_svg: false,
             parts_library: crate::parts::PartsLibrary::default(),
             parts_dir: None,
             show_parts_bin: false, // remembered in settings as `recipe_box`; open from View > Recipe Box
@@ -6479,6 +6481,7 @@ impl Editor {
             && doc.retopo.is_none()
             && doc.curve.is_none()
             && doc.primitive_edit.is_none()
+            && doc.svg_draft.is_none()
             && doc.extract_preview.is_none()
             && doc.insert_preview.is_none()
             && doc.deform_drag.is_none()
@@ -8936,6 +8939,9 @@ impl Editor {
         if self.modeling_preview_tint {
             return None;
         }
+        if let Some(draft) = &self.svg_draft {
+            return Some((draft.mesh.topology_version(), None));
+        }
         if let Some(tube) = &self.tube {
             return Some((tube.preview.topology_version(), tube.into));
         }
@@ -8969,6 +8975,13 @@ impl Editor {
         }
         let active = self.active_document;
         let doc = &self.documents[active];
+        if doc.svg_draft.is_some() {
+            return self.documents[active]
+                .svg_draft
+                .as_mut()
+                .filter(|draft| draft.mesh.triangle_count() > 0)
+                .map(|draft| &mut draft.mesh);
+        }
         let others = self.tube.is_some()
             || doc.spheres.is_some()
             || doc.primitive_edit.is_some()
@@ -9034,7 +9047,7 @@ impl Editor {
         if let Some(piece) = self.finishing_stamp_piece().or_else(|| self.scene_stamp_preview_piece()) {
             return Some(piece);
         }
-        if self.tube.is_some() || self.spheres.is_some() || self.primitive_edit.is_some() {
+        if self.tube.is_some() || self.spheres.is_some() || self.primitive_edit.is_some() || self.svg_draft.is_some() {
             return None;
         }
         if let Some(c) = &self.curve
@@ -11144,6 +11157,9 @@ impl Editor {
     /// Where the transform gizmo is drawn (canvas-local physical px), or
     /// None when it is off or there is nothing to move.
     pub fn gizmo_layout(&mut self) -> Option<pose::Layout> {
+        if self.svg_draft.is_some() {
+            return None;
+        }
         let mode = self.gizmo?;
         let base_pivot = self.gizmo_base_pivot()?;
         // While dragging, the gizmo follows the transformed pivot.
@@ -12498,6 +12514,80 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn text_and_svg_commands_preview_solid_openings_and_reopen_without_sources() {
+        use crate::text_geometry_ui::FileKind;
+        use crate::tips::Cmd;
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("oxy-text-svg-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let font = root.join("Local.ttf");
+        let text = root.join("Letters.txt");
+        let logo = root.join("Logo.svg");
+        let path = root.join("Letters.oxb");
+        fs::write(&font, include_bytes!("../assets/fonts/Inter-SemiBold.ttf")).unwrap();
+        fs::write(&text, "AOB").unwrap();
+        fs::write(
+            &logo,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+             <g transform="translate(1 2)"><path fill-rule="evenodd" d="M0 0H16V16H0Z M4 4H12V12H4Z"/></g>
+        </svg>"#,
+        )
+        .unwrap();
+
+        let mut ed = editor();
+        let id = ed.id;
+        assert!(crate::palette::run_cmd(&mut ed, Cmd::AddText).is_some());
+        let draft_id = ed.svg_draft.as_ref().unwrap().id;
+        for (kind, input) in [(FileKind::Font, font), (FileKind::Text, text)] {
+            crate::text_geometry_ui::imported(&mut ed, id, draft_id, kind.read(&input));
+            fs::remove_file(input).unwrap();
+        }
+        let mut expected = Vec::new();
+        for (index, euler) in [-2, 0].into_iter().enumerate() {
+            if index == 1 {
+                assert!(crate::palette::run_cmd(&mut ed, Cmd::AddSvg).is_some());
+                assert!(std::mem::take(&mut ed.request_import_svg));
+                crate::svg_ui::imported(&mut ed, id, crate::svg_ui::Draft::read(&logo));
+                fs::remove_file(&logo).unwrap();
+            }
+            let draft = ed.svg_draft.as_mut().unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !draft.can_apply() && std::time::Instant::now() < deadline {
+                draft.poll_preview();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(draft.can_apply());
+            let mesh = ed.preview_mesh_mut().unwrap();
+            assert!(!oxy_mesh::topo::inspect_import(mesh).has_findings());
+            // A, O and B have four counters across three solids. The logo is a single ring.
+            assert_eq!(mesh.positions.len() as isize - mesh.triangles.len() as isize / 2, euler);
+            let stl = root.join("print.stl");
+            oxy_io::export(mesh, &stl).unwrap();
+            let printed = oxy_io::import(&stl).unwrap();
+            assert!(!oxy_mesh::topo::inspect_import(&printed).has_findings());
+            assert_eq!(printed.positions.len() as isize - printed.triangles.len() as isize / 2, euler);
+            let preview = mesh.to_data();
+            let count = ed.scene.pieces.len();
+            crate::svg_ui::apply(&mut ed);
+            assert_eq!(ed.scene.active().mesh.to_data(), preview);
+            ed.undo();
+            assert_eq!(ed.scene.pieces.len(), count);
+            ed.redo();
+            assert_eq!(ed.scene.active().mesh.to_data(), preview);
+            expected.push((ed.scene.active().name.clone(), preview));
+        }
+        assert!(ed.save(&path));
+        let mut reopened = editor();
+        reopened.open(&path);
+        for (name, mesh) in expected {
+            let piece = reopened.scene.pieces.iter().find(|p| p.name == name).unwrap();
+            assert_eq!(piece.mesh.to_data(), mesh);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn retopo_strip_preview_resizes_and_commits_as_one_edit() {
