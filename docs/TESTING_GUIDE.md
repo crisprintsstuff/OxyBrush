@@ -41,6 +41,27 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 9. **Brush presets:** in the right panel, click **Presets…**, try a starter preset, then save your own brush and right-click it > **Copy brush code**. Paste that code into the **Paste a brush code** field on another computer (or after deleting the preset) to get the brush back.
 10. **Alphas and selection:** pick an alpha (right panel > Alpha, e.g. Scales), set Stroke mode to **Stamp** and drag on the model. Try the **Stabilizer** slider for smooth lines. **Ctrl+drag** on empty space to mask a rectangle (press **L** for lasso), **Ctrl+Shift+drag** to show only part of the model.
 
+## Dense sculpt strokes
+
+Run the CPU benchmark in a release build. Change `1m` to `10m` for the
+larger sphere or `smoke` for a quick check.
+
+```sh
+cargo run --locked --release -p oxy-sculpt --example dense_stroke -- 1m draw
+cargo run --locked --release -p oxy-sculpt --example dense_stroke -- 1m smooth
+```
+
+The benchmark replays the same pressure ramp as Beta’s stroke timing tool.
+It skips five warmup samples and reports the median and 95th percentile
+for 48 calls to the brush engine, including normal and bounds updates.
+Picking, undo capture, GPU uploads and drawing are outside the measurement.
+A sample may apply more than one dab.
+
+Use the same machine, toolchain and Rayon thread count for both builds.
+Alternate the order across several runs. Compare dab counts and the digest
+of the final positions, normals, chunk bounds and per-sample dirty chunk lists.
+The digest is only a comparison aid within the same build environment.
+
 ## Duplicating sculpt layers
 
 1. Enable **Living strokes** and **Save strokes with the project**. Sculpt in a new layer, name it, set its strength to 60% and hide it.
