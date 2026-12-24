@@ -396,6 +396,19 @@ pub fn theme_palette(theme: ThemePreset, is_high_contrast: bool) -> Palette {
                 stroke: Color32::from_rgb(60, 63, 72),
                 window_stroke: Color32::from_rgb(60, 63, 72),
             },
+            ThemePreset::Atelier => Palette {
+                bg: Color32::from_rgb(19, 20, 24),
+                panel: Color32::from_rgb(32, 33, 37),
+                window: Color32::from_rgb(39, 40, 45),
+                faint: Color32::from_rgb(43, 44, 49),
+                text: Color32::from_rgb(222, 220, 218),
+                inactive_weak: Color32::from_rgb(47, 48, 54),
+                inactive_fill: Color32::from_rgb(51, 52, 58),
+                hovered_weak: Color32::from_rgb(60, 61, 68),
+                hovered_fill: Color32::from_rgb(69, 70, 76),
+                stroke: Color32::from_rgb(66, 67, 74),
+                window_stroke: Color32::from_rgb(62, 63, 69),
+            },
             ThemePreset::StudioLight => Palette {
                 bg: Color32::from_gray(245),
                 panel: Color32::from_gray(236),
@@ -918,9 +931,18 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     }
 
     apply_arrangement(ui.ctx(), ed);
-    tab_bar(ui, ed, &mut action);
+    let atelier = ed.theme == ThemePreset::Atelier;
+    if atelier {
+        atelier::header(ui, ed);
+    } else {
+        tab_bar(ui, ed, &mut action);
+    }
     crate::custom_menus::toolbar(ui, ed, &mut action);
-    toolbar(ui, ed);
+    if atelier {
+        atelier::tools(ui, ed, busy);
+    } else {
+        toolbar(ui, ed);
+    }
     status_bar(ui, ed);
 
     if ed.show_panels {
@@ -931,58 +953,74 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
         let key = format!("{:?}_{:?}_{:?}_{}", ed.layout, ed.shelf, ed.panels, ed.narrow_shelf);
         // Outer panels first: the shelf sits at the window edge, the settings
         // panel and view strip inside it when they share a side.
-        match ed.shelf {
-            ShelfPosition::Bottom => {
-                let height = if ed.layout == UiLayout::Touch { 160.0 } else { 104.0 };
-                egui::Panel::bottom(format!("shelf_{key}")).resizable(false).exact_size(height).show(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        current_tiles(ui, ed);
-                        if ed.poly_edit.is_some() {
-                            ui.vertical(|ui| poly_mode_buttons(ui, ed));
+        if !atelier || ed.atelier_shelf {
+            let shelf_pickers = !atelier
+                || !matches!(
+                    ed.atelier_workspace,
+                    crate::settings::Workspace::Sculpt | crate::settings::Workspace::Paint
+                );
+            match ed.shelf {
+                ShelfPosition::Bottom => {
+                    let height = if ed.layout == UiLayout::Touch { 160.0 } else { 104.0 };
+                    egui::Panel::bottom(format!("shelf_{key}")).resizable(false).exact_size(height).show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            if shelf_pickers {
+                                current_pickers(ui, ed, false);
+                            }
+                            if ed.poly_edit.is_some() {
+                                ui.vertical(|ui| poly_mode_buttons(ui, ed));
+                            }
+                            if shelf_pickers {
+                                selection_picker(ui, ed);
+                            }
+                            if ed.layout == UiLayout::Touch {
+                                ui.vertical(|ui| touch_modifier_buttons(ui, ed, 92.0));
+                            }
+                            ui.separator();
+                            egui::ScrollArea::horizontal().show(ui, |ui| brush_shelf(ui, ed, true));
+                        });
+                    });
+                }
+                side => {
+                    let panel = if side == ShelfPosition::Left {
+                        egui::Panel::left(format!("shelf_{key}"))
+                    } else {
+                        egui::Panel::right(format!("shelf_{key}"))
+                    };
+                    // One narrow column: just wider than a tile, plus a scroll bar.
+                    let panel = if ed.narrow_shelf {
+                        panel.exact_size(narrow_shelf_width(ed.layout))
+                    } else {
+                        panel.default_size(m.shelf_width)
+                    };
+                    panel.resizable(false).show(ui, |ui| {
+                        ui.add_space(6.0);
+                        if shelf_pickers {
+                            current_pickers(ui, ed, false);
                         }
-                        selection_picker(ui, ed);
+                        poly_mode_buttons(ui, ed);
+                        if shelf_pickers {
+                            selection_picker(ui, ed);
+                        }
+                        ui.add_space(4.0);
                         if ed.layout == UiLayout::Touch {
-                            ui.vertical(|ui| touch_modifier_buttons(ui, ed, 92.0));
+                            // Always visible: there are no modifier keys on a tablet.
+                            if ed.narrow_shelf {
+                                let w = ui.available_width();
+                                ui.vertical(|ui| touch_modifier_buttons(ui, ed, w));
+                            } else {
+                                let w = (ui.available_width() - 12.0) / 3.0;
+                                ui.horizontal(|ui| touch_modifier_buttons(ui, ed, w));
+                            }
                         }
                         ui.separator();
-                        egui::ScrollArea::horizontal().show(ui, |ui| brush_shelf(ui, ed, true));
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| brush_shelf(ui, ed, false));
                     });
-                });
-            }
-            side => {
-                let panel = if side == ShelfPosition::Left {
-                    egui::Panel::left(format!("shelf_{key}"))
-                } else {
-                    egui::Panel::right(format!("shelf_{key}"))
-                };
-                // One narrow column: just wider than a tile, plus a scroll bar.
-                let panel = if ed.narrow_shelf {
-                    panel.exact_size(narrow_shelf_width(ed.layout))
-                } else {
-                    panel.default_size(m.shelf_width)
-                };
-                panel.resizable(false).show(ui, |ui| {
-                    ui.add_space(6.0);
-                    current_tiles(ui, ed);
-                    poly_mode_buttons(ui, ed);
-                    selection_picker(ui, ed);
-                    ui.add_space(4.0);
-                    if ed.layout == UiLayout::Touch {
-                        // Always visible: there are no modifier keys on a tablet.
-                        if ed.narrow_shelf {
-                            let w = ui.available_width();
-                            ui.vertical(|ui| touch_modifier_buttons(ui, ed, w));
-                        } else {
-                            let w = (ui.available_width() - 12.0) / 3.0;
-                            ui.horizontal(|ui| touch_modifier_buttons(ui, ed, w));
-                        }
-                    }
-                    ui.separator();
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| brush_shelf(ui, ed, false));
-                });
+                }
             }
         }
-
         let inspector_panel = match ed.panels {
             PanelSide::Right => egui::Panel::right(format!("inspector_{key}")),
             PanelSide::Left => egui::Panel::left(format!("inspector_{key}")),
@@ -3041,6 +3079,102 @@ fn tab_strip(ui: &mut Ui, ed: &mut Editor, scroll_max_w: f32) {
     }
 }
 
+#[path = "atelier.rs"]
+mod atelier;
+
+fn history_controls(ui: &mut Ui, ed: &mut Editor) {
+    if widgets::icon_button(ui, Icon::Undo, false, ed.can_undo(), &Cmd::Undo.tip_in(&ed.keymap)).clicked() {
+        ed.undo();
+    }
+    if widgets::icon_button(ui, Icon::Redo, false, ed.can_redo(), &Cmd::Redo.tip_in(&ed.keymap)).clicked() {
+        ed.redo();
+    }
+}
+
+fn mirror_controls(ui: &mut Ui, ed: &mut Editor) {
+    ui.label(RichText::new("Mirror").weak());
+    let tip_x = Cmd::SymX.tip_in(&ed.keymap);
+    let tip_y = Cmd::SymY.tip_in(&ed.keymap);
+    let tip_z = Cmd::SymZ.tip_in(&ed.keymap);
+    let mut symmetry = ed.symmetry();
+    widgets::chip(ui, &mut symmetry.x, "X", &tip_x);
+    widgets::chip(ui, &mut symmetry.y, "Y", &tip_y);
+    widgets::chip(ui, &mut symmetry.z, "Z", &tip_z);
+    ed.set_symmetry(symmetry, "Change symmetry");
+}
+
+fn level_controls(ui: &mut Ui, ed: &mut Editor) {
+    let levels = ed.multires_level();
+    let text = match levels {
+        Some((a, c)) => format!("Level {} / {c}", a + 1),
+        None => "No levels".into(),
+    };
+    tips::hover(ui.label(RichText::new(text).weak()), plain::LEVELS);
+    if widgets::icon_button(
+        ui,
+        Icon::Down,
+        false,
+        levels.is_some_and(|(a, _)| a > 0),
+        &Cmd::LevelDown.tip_in(&ed.keymap),
+    )
+    .clicked()
+    {
+        ed.step_level(-1);
+    }
+    if widgets::icon_button(
+        ui,
+        Icon::Up,
+        false,
+        levels.is_some_and(|(a, c)| a + 1 < c),
+        &Cmd::LevelUp.tip_in(&ed.keymap),
+    )
+    .clicked()
+    {
+        ed.step_level(1);
+    }
+    if widgets::icon_button(ui, Icon::Plus, false, ed.job.is_none(), &Cmd::AddLevel.tip_in(&ed.keymap)).clicked() {
+        ed.add_level();
+    }
+}
+
+fn scene_status(ui: &mut Ui, ed: &mut Editor) {
+    if widgets::icon_button(ui, Icon::Help, ed.show_shortcuts, true, &Cmd::Shortcuts.tip_in(&ed.keymap)).clicked() {
+        ed.show_shortcuts = !ed.show_shortcuts;
+    }
+    ui.separator();
+    if let Some(app) = ed.bridge.as_ref().map(|b| b.app().to_owned()) {
+        let badge = egui::Button::new(RichText::new(format!("Linked to {app}")).small())
+            .fill(ui.visuals().selection.bg_fill.linear_multiply(0.35));
+        if tips::hover(ui.add(badge), plain::LINK_SEND).clicked() {
+            ed.send_back_link(false);
+        }
+        ui.separator();
+    }
+    if ed.send_back_available() {
+        let badge = egui::Button::new(RichText::new("Linked to OxyCharacter").small())
+            .fill(ui.visuals().selection.bg_fill.linear_multiply(0.35));
+        if tips::hover(ui.add(badge), plain::LINK_BADGE).clicked() {
+            ed.send_back();
+        }
+        ui.separator();
+    }
+    let active = ed.scene.try_active().map(|p| p.mesh.triangle_count()).unwrap_or(0);
+    let total = ed.scene.triangle_count();
+    let limit_tip = if ed.max_triangles > 0 {
+        format!(
+            "{}\nSubdivision limit: {:.1}M (Settings > Subdivision limit)",
+            plain::TRIANGLES,
+            ed.max_triangles as f64 / 1e6
+        )
+    } else {
+        format!("{}\nSubdivision limit: Unlimited (Settings > Subdivision limit)", plain::TRIANGLES)
+    };
+    tips::hover(
+        ui.label(RichText::new(format!("{} / {} tris", fmt_count(active), fmt_count(total))).monospace().small()),
+        &limit_tip,
+    );
+}
+
 #[path = "brush_docks.rs"]
 mod brush_docks;
 
@@ -3049,12 +3183,7 @@ fn toolbar(ui: &mut Ui, ed: &mut Editor) {
     egui::Panel::top("toolbar").show(ui, |ui| {
         ui.add_space(3.0);
         ui.horizontal(|ui| {
-            if widgets::icon_button(ui, Icon::Undo, false, ed.can_undo(), &Cmd::Undo.tip_in(&ed.keymap)).clicked() {
-                ed.undo();
-            }
-            if widgets::icon_button(ui, Icon::Redo, false, ed.can_redo(), &Cmd::Redo.tip_in(&ed.keymap)).clicked() {
-                ed.redo();
-            }
+            history_controls(ui, ed);
             ui.separator();
 
             if ed.quick_bar == QuickBar::Toolbar || ed.layout == UiLayout::Workstation {
@@ -3063,91 +3192,12 @@ fn toolbar(ui: &mut Ui, ed: &mut Editor) {
                 ui.separator();
             }
 
-            ui.label(RichText::new("Mirror").weak());
-            let tip_x = Cmd::SymX.tip_in(&ed.keymap);
-            let tip_y = Cmd::SymY.tip_in(&ed.keymap);
-            let tip_z = Cmd::SymZ.tip_in(&ed.keymap);
-            let mut symmetry = ed.symmetry();
-            widgets::chip(ui, &mut symmetry.x, "X", &tip_x);
-            widgets::chip(ui, &mut symmetry.y, "Y", &tip_y);
-            widgets::chip(ui, &mut symmetry.z, "Z", &tip_z);
-            ed.set_symmetry(symmetry, "Change symmetry");
+            mirror_controls(ui, ed);
             ui.separator();
 
-            let levels = ed.multires_level();
-            let text = match levels {
-                Some((a, c)) => format!("Level {} / {c}", a + 1),
-                None => "No levels".into(),
-            };
-            tips::hover(ui.label(RichText::new(text).weak()), plain::LEVELS);
-            if widgets::icon_button(
-                ui,
-                Icon::Down,
-                false,
-                levels.is_some_and(|(a, _)| a > 0),
-                &Cmd::LevelDown.tip_in(&ed.keymap),
-            )
-            .clicked()
-            {
-                ed.step_level(-1);
-            }
-            if widgets::icon_button(
-                ui,
-                Icon::Up,
-                false,
-                levels.is_some_and(|(a, c)| a + 1 < c),
-                &Cmd::LevelUp.tip_in(&ed.keymap),
-            )
-            .clicked()
-            {
-                ed.step_level(1);
-            }
-            if widgets::icon_button(ui, Icon::Plus, false, ed.job.is_none(), &Cmd::AddLevel.tip_in(&ed.keymap))
-                .clicked()
-            {
-                ed.add_level();
-            }
-
+            level_controls(ui, ed);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::icon_button(ui, Icon::Help, ed.show_shortcuts, true, &Cmd::Shortcuts.tip_in(&ed.keymap))
-                    .clicked()
-                {
-                    ed.show_shortcuts = !ed.show_shortcuts;
-                }
-                ui.separator();
-                if let Some(app) = ed.bridge.as_ref().map(|b| b.app().to_owned()) {
-                    let badge = egui::Button::new(RichText::new(format!("Linked to {app}")).small())
-                        .fill(ui.visuals().selection.bg_fill.linear_multiply(0.35));
-                    if tips::hover(ui.add(badge), plain::LINK_SEND).clicked() {
-                        ed.send_back_link(false);
-                    }
-                    ui.separator();
-                }
-                if ed.send_back_available() {
-                    let badge = egui::Button::new(RichText::new("Linked to OxyCharacter").small())
-                        .fill(ui.visuals().selection.bg_fill.linear_multiply(0.35));
-                    if tips::hover(ui.add(badge), plain::LINK_BADGE).clicked() {
-                        ed.send_back();
-                    }
-                    ui.separator();
-                }
-                let active = ed.scene.try_active().map(|p| p.mesh.triangle_count()).unwrap_or(0);
-                let total = ed.scene.triangle_count();
-                let limit_tip = if ed.max_triangles > 0 {
-                    format!(
-                        "{}\nSubdivision limit: {:.1}M (Settings > Subdivision limit)",
-                        plain::TRIANGLES,
-                        ed.max_triangles as f64 / 1e6
-                    )
-                } else {
-                    format!("{}\nSubdivision limit: Unlimited (Settings > Subdivision limit)", plain::TRIANGLES)
-                };
-                tips::hover(
-                    ui.label(
-                        RichText::new(format!("{} / {} tris", fmt_count(active), fmt_count(total))).monospace().small(),
-                    ),
-                    &limit_tip,
-                );
+                scene_status(ui, ed);
             });
         });
         ui.add_space(1.0);
@@ -3822,15 +3872,15 @@ fn selection_shapes() -> [(crate::editor::SelectShape, &'static str); 5] {
 
 fn selection_picker(ui: &mut Ui, ed: &mut Editor) {
     if ed.narrow_shelf && ed.shelf != ShelfPosition::Bottom {
-        ui.vertical_centered(|ui| selection_tile(ui, ed));
+        ui.vertical_centered(|ui| selection_control(ui, ed, false));
     } else {
-        selection_tile(ui, ed);
+        selection_control(ui, ed, false);
     }
 }
 
 const SELECTION_PICKER_TIP: &str = "Selection shape for masking, visibility, Paint Groups, or a cutter";
 
-fn selection_tile(ui: &mut Ui, ed: &mut Editor) {
+fn selection_control(ui: &mut Ui, ed: &mut Editor, compact: bool) {
     use crate::editor::{CutterShape, SelectShape};
     let cutter = ed.brush_kind.is_curve_cut();
     let group_paint = ed.brush_kind == BrushKind::PaintGroups;
@@ -3847,7 +3897,7 @@ fn selection_tile(ui: &mut Ui, ed: &mut Editor) {
         Some(CutterShape::Line) => (Icon::CutLine, "Line"),
         Some(CutterShape::Shape(shape)) => (Icon::Selection(shape), shape.label()),
     };
-    let tile = widgets::tile(ui, widgets::TilePreview::Icon(icon), label, SELECTION_PICKER_TIP, CURRENT_TILE);
+    let tile = picker_button(ui, widgets::TilePreview::Icon(icon), label, SELECTION_PICKER_TIP, compact);
     egui::Popup::from_toggle_button_response(&tile).show(|ui| {
         let heading = if cutter {
             "Cutter shape"
@@ -3917,10 +3967,30 @@ fn selection_tile(ui: &mut Ui, ed: &mut Editor) {
     });
 }
 
-fn current_tiles(ui: &mut Ui, ed: &mut Editor) {
+fn picker_button(
+    ui: &mut Ui,
+    preview: widgets::TilePreview<'_>,
+    label: &str,
+    tip: &str,
+    compact: bool,
+) -> egui::Response {
+    if !compact {
+        return widgets::tile(ui, preview, label, tip, CURRENT_TILE);
+    }
+    let response = ui
+        .scope(|ui| {
+            ui.set_max_width(120.0);
+            ui.add(egui::Button::new(label).truncate())
+        })
+        .inner;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    tips::hover(response, format!("{label} — {tip}"))
+}
+
+fn current_pickers(ui: &mut Ui, ed: &mut Editor, compact: bool) {
     let ctx = ui.ctx().clone();
     // Side by side, or stacked in the narrow shelf.
-    let stacked = ed.narrow_shelf && ed.shelf != ShelfPosition::Bottom;
+    let stacked = !compact && ed.narrow_shelf && ed.shelf != ShelfPosition::Bottom;
     let layout = if stacked {
         egui::Layout::top_down(egui::Align::Center)
     } else {
@@ -3931,14 +4001,13 @@ fn current_tiles(ui: &mut Ui, ed: &mut Editor) {
         if stacked {
             ui.spacing_mut().item_spacing.y = 6.0;
         }
-        let size = CURRENT_TILE;
         let brush_tex = widgets::brush_texture(&ctx, ed.brush_kind);
-        let r = widgets::tile(
+        let r = picker_button(
             ui,
             widgets::TilePreview::Texture(&brush_tex),
             ed.brush_kind.label(),
             plain::BRUSH_TILE,
-            size,
+            compact,
         );
         egui::Popup::from_toggle_button_response(&r)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -3976,14 +4045,14 @@ fn current_tiles(ui: &mut Ui, ed: &mut Editor) {
         let alpha = ed.alpha.and_then(|i| ed.alphas.get(i)).cloned();
         let alpha_tex = alpha.as_ref().map(|a| alpha_preview_texture(&ctx, a, ed.alpha_invert));
         let caption = alpha.as_ref().map_or("No alpha".to_string(), |a| a.name.clone());
-        let r = widgets::tile(
+        let r = picker_button(
             ui,
             alpha_tex.as_ref().map_or(widgets::TilePreview::Empty, |t| {
                 widgets::TilePreview::RotatedTexture(t, ed.alpha_rotation_deg)
             }),
             &caption,
             plain::ALPHA_TILE,
-            size,
+            compact,
         );
         egui::Popup::from_toggle_button_response(&r).show(|ui| {
             ui.label(RichText::new("Alphas").strong());
@@ -4026,7 +4095,7 @@ fn current_tiles(ui: &mut Ui, ed: &mut Editor) {
             };
             (widgets::TilePreview::Texture(&mat_tex), ed.material_label())
         };
-        let r = widgets::tile(ui, preview, &label, plain::MATERIAL_TILE, size);
+        let r = picker_button(ui, preview, &label, plain::MATERIAL_TILE, compact);
         egui::Popup::from_toggle_button_response(&r)
             // Keep the picker open while comparing materials.
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -6440,17 +6509,21 @@ fn inspector(ui: &mut Ui, ed: &mut Editor, busy: bool) {
         });
     }
     if !modeling {
-        let brush_title = format!("{} brush", ed.brush_kind.label());
-        widgets::section(ui, &brush_title, plain::SECTION_BRUSH, true, |ui| brush_section(ui, ed));
-        if !focus {
-            widgets::section(ui, "Stroke", plain::SECTION_STROKE, false, |ui| stroke_section(ui, ed));
-            let alpha_title = match ed.alpha.and_then(|i| ed.alphas.get(i)) {
-                Some(a) => format!("Alpha: {}", a.name),
-                None => "Alpha".into(),
-            };
-            widgets::section_with_id(ui, "Alpha", &alpha_title, plain::SECTION_ALPHA, false, None, |ui| {
-                alpha_section(ui, ed)
-            });
+        if ed.theme == ThemePreset::Atelier && !focus {
+            atelier::brush_tabs(ui, ed);
+        } else {
+            let brush_title = format!("{} brush", ed.brush_kind.label());
+            widgets::section(ui, &brush_title, plain::SECTION_BRUSH, true, |ui| brush_section(ui, ed));
+            if !focus {
+                widgets::section(ui, "Stroke", plain::SECTION_STROKE, false, |ui| stroke_section(ui, ed));
+                let alpha_title = match ed.alpha.and_then(|i| ed.alphas.get(i)) {
+                    Some(a) => format!("Alpha: {}", a.name),
+                    None => "Alpha".into(),
+                };
+                widgets::section_with_id(ui, "Alpha", &alpha_title, plain::SECTION_ALPHA, false, None, |ui| {
+                    alpha_section(ui, ed)
+                });
+            }
         }
         widgets::section(ui, "Symmetry", plain::SECTION_SYMMETRY, false, |ui| symmetry_section(ui, ed));
     } else {
@@ -12097,6 +12170,60 @@ mod tests {
         );
         let v = ctx.global_style().visuals.clone();
         assert!(v.panel_fill.b() > v.panel_fill.r());
+    }
+
+    #[test]
+    fn atelier_switches_tools_without_editing_the_project_or_replacing_its_tabs() {
+        use crate::settings::Workspace;
+        let mut ed = Editor::default();
+        ed.show_welcome = false;
+        ed.theme = ThemePreset::Atelier;
+        let ctx = egui::Context::default();
+        test_apply_theme(&ctx, false, 1.0, ed.layout);
+        click_at(&mut ed, &ctx, egui::pos2(700.0, 450.0));
+        let brush = ed.brush_kind;
+        let original = crate::custom_layout::export(&ed);
+        for workspace in Workspace::ALL {
+            let tab = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(("atelier", workspace.label())))).unwrap();
+            let search = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("atelier_search"))).unwrap();
+            assert!(tab.right() <= search.left() && search.right() <= 1440.0, "{tab:?} {search:?}");
+            click_at(&mut ed, &ctx, tab.center());
+            assert_eq!(ed.atelier_workspace, workspace);
+            assert_eq!(ed.brush_kind, brush);
+            assert!(ed.retopo.is_none() && ed.poly_edit.is_none());
+            assert!(!ed.documents[0].is_dirty());
+            assert_eq!(crate::custom_layout::export(&ed), original);
+        }
+        let plus = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("tab_bar_test_plus"))).unwrap();
+        click_at(&mut ed, &ctx, plus.center());
+        assert_eq!(ed.documents.len(), 2);
+        ed.theme = ThemePreset::Graphite;
+        ed.theme_mix.colors = Some(ThemePreset::Atelier);
+        ed.atelier_shelf = false;
+        run_frames(&mut ed, 2);
+        assert_eq!(ed.documents.len(), 2);
+    }
+
+    #[test]
+    fn atelier_draws_on_small_windows_and_in_every_layout() {
+        let mut ed = Editor::default();
+        ed.show_welcome = false;
+        ed.theme = ThemePreset::Atelier;
+        for layout in UiLayout::ALL {
+            ed.layout = layout;
+            run_frames(&mut ed, 2);
+            let ctx = egui::Context::default();
+            test_apply_theme(&ctx, false, 1.0, layout);
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 640.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let (_, canvas) = draw(ui, &mut ed);
+                assert!(canvas.width() > 100.0 && canvas.height() > 180.0, "{layout:?} {canvas:?}");
+            });
+            out.textures_delta.clear();
+        }
     }
 
     #[test]

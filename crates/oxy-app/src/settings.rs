@@ -81,6 +81,34 @@ impl Units {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Workspace {
+    #[default]
+    Sculpt,
+    Retopology,
+    Paint,
+    Materials,
+    Presentation,
+}
+
+impl Workspace {
+    pub const ALL: [Self; 5] = [Self::Sculpt, Self::Retopology, Self::Paint, Self::Materials, Self::Presentation];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sculpt => "Sculpt",
+            Self::Retopology => "Retopology",
+            Self::Paint => "Paint",
+            Self::Materials => "Materials",
+            Self::Presentation => "Presentation",
+        }
+    }
+
+    pub fn from_label(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|workspace| workspace.label().eq_ignore_ascii_case(text))
+    }
+}
+
 /// How the interface is laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -468,6 +496,8 @@ pub struct Settings {
     pub recent_files: Vec<PathBuf>,
     /// Active visual theme preset.
     pub theme: ThemePreset,
+    pub atelier_workspace: Workspace,
+    pub atelier_shelf: bool,
     /// Parts of the look taken from other themes.
     pub theme_mix: ThemeMix,
     /// Accent color preset.
@@ -750,10 +780,12 @@ pub enum ThemePreset {
     /// Tactile sculptor's studio: dark charcoal slate panels, concentric clay
     /// sliders, card-based brush tiles, and sculpted silver-clay icons.
     Sculptor,
+    /// Optional workspace bar and contextual tools.
+    Atelier,
 }
 
 impl ThemePreset {
-    pub const ALL: [ThemePreset; 10] = [
+    pub const ALL: [ThemePreset; 11] = [
         ThemePreset::Sculptor,
         ThemePreset::Studio,
         ThemePreset::Graphite,
@@ -764,11 +796,13 @@ impl ThemePreset {
         ThemePreset::WarmUmber,
         ThemePreset::StudioLight,
         ThemePreset::HighContrast,
+        ThemePreset::Atelier,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             ThemePreset::Sculptor => "Sculptor (Clay & Charcoal)",
+            ThemePreset::Atelier => "Atelier (Workspace tabs)",
             ThemePreset::Graphite => "Graphite (Neutral Dark)",
             ThemePreset::Matte => "Matte (Workstation Dark)",
             ThemePreset::Charcoal => "Charcoal (OLED Deep)",
@@ -784,6 +818,7 @@ impl ThemePreset {
     pub fn key(self) -> &'static str {
         match self {
             ThemePreset::Sculptor => "sculptor",
+            ThemePreset::Atelier => "atelier",
             ThemePreset::Graphite => "graphite",
             ThemePreset::Matte => "matte",
             ThemePreset::Charcoal => "charcoal",
@@ -1239,6 +1274,8 @@ impl Default for Settings {
             focal_mm: oxy_render::default_focal_mm(),
             recent_files: Vec::new(),
             theme: ThemePreset::Graphite,
+            atelier_workspace: Workspace::default(),
+            atelier_shelf: true,
             theme_mix: ThemeMix::default(),
             accent: AccentPreset::Terracotta,
             custom_accent: [0xE0, 0x7A, 0x4F],
@@ -1360,7 +1397,7 @@ impl Settings {
         format!(
             "# OxyBrush settings. Safe to delete: defaults are used for anything missing.\n\
              layout = {}\nui_scale = {}\nhigh_contrast = {}\nwelcome_at_startup = {}\nbridge_listen = {}\n\
-             autosave_minutes = {}\nmaterial = {}\nshelf = {}\npanels = {}\nquick_bar = {}\nbrush_order = {}\nambient_occlusion = {}\ncavity = {}\nanti_aliasing = {}\nupdates = {}\nupdate_channel = {}\nupdate_last_check = {}\nupdate_skip = {}\nupdate_beta_skip = {}\nflat_shading = {}\nbackface_culling = {}\nhard_edge_angle = {}\nwireframe = {}\nwireframe_opacity = {}\nwireframe_color = {}\nstroke_from_empty = {}\nsurface_cursor = {}\nhide_cursor_during_stroke = {}\nagent_mcp = {}\nsplit_view = {}\nsplit_ratio = {}\ncustom_matcap = {}\nbackground_style = {}\nbackground = {}\nbackground_center = {}\nfocal_mm = {}\ntheme = {}\naccent = {}\ncustom_accent = {}, {}, {}\ncorner_style = {}\nslider_size = {}\nbutton_color = {}\nbrush_icon_color = {}\nbrush_icon_custom = {}\nmax_triangles = {}\nextract_thickness = {}\nextract_smooth = {}\nremesh_engine = {}\n",
+             autosave_minutes = {}\nmaterial = {}\nshelf = {}\npanels = {}\nquick_bar = {}\nbrush_order = {}\nambient_occlusion = {}\ncavity = {}\nanti_aliasing = {}\nupdates = {}\nupdate_channel = {}\nupdate_last_check = {}\nupdate_skip = {}\nupdate_beta_skip = {}\nflat_shading = {}\nbackface_culling = {}\nhard_edge_angle = {}\nwireframe = {}\nwireframe_opacity = {}\nwireframe_color = {}\nstroke_from_empty = {}\nsurface_cursor = {}\nhide_cursor_during_stroke = {}\nagent_mcp = {}\nsplit_view = {}\nsplit_ratio = {}\ncustom_matcap = {}\nbackground_style = {}\nbackground = {}\nbackground_center = {}\nfocal_mm = {}\ntheme = {}\natelier_workspace = {}\natelier_shelf = {}\naccent = {}\ncustom_accent = {}, {}, {}\ncorner_style = {}\nslider_size = {}\nbutton_color = {}\nbrush_icon_color = {}\nbrush_icon_custom = {}\nmax_triangles = {}\nextract_thickness = {}\nextract_smooth = {}\nremesh_engine = {}\n",
             self.layout.key(),
             self.ui_scale,
             self.high_contrast,
@@ -1398,6 +1435,8 @@ impl Settings {
             background_center,
             focal_mm,
             self.theme.key(),
+            self.atelier_workspace.label(),
+            self.atelier_shelf,
             self.accent.key(),
             self.custom_accent[0],
             self.custom_accent[1],
@@ -1799,6 +1838,8 @@ impl Settings {
                 "theme_colors" => s.theme_mix.colors = ThemePreset::from_key(v),
                 "theme_controls" => s.theme_mix.controls = ControlStyle::ALL.into_iter().find(|c| c.key() == v),
                 "theme_shadows" => s.theme_mix.shadows = ShadowStyle::ALL.into_iter().find(|c| c.key() == v),
+                "atelier_workspace" => s.atelier_workspace = Workspace::from_label(v).unwrap_or_default(),
+                "atelier_shelf" => s.atelier_shelf = v.parse().unwrap_or(true),
                 "theme" => {
                     let v = if v == "zbrush_classic" { "matte" } else { v };
                     if let Some(t) = ThemePreset::from_key(v) {
@@ -2252,6 +2293,8 @@ mod tests {
             focal_mm: 85.0,
             recent_files: vec![PathBuf::from("/work/head = v2.oxb"), PathBuf::from("C:\\Sculpts\\Dragon.obj")],
             theme: ThemePreset::Slate,
+            atelier_workspace: Workspace::Materials,
+            atelier_shelf: false,
             accent: AccentPreset::Cyan,
             custom_accent: [0x38, 0xBD, 0xF8],
             corner_style: CornerStyle::Soft,

@@ -1809,6 +1809,8 @@ pub struct Editor {
     pub dab_budget_ms: f32,
     /// Visual theme preset.
     pub theme: crate::settings::ThemePreset,
+    pub atelier_workspace: crate::settings::Workspace,
+    pub atelier_shelf: bool,
     /// Colors, controls or shadows taken from other themes (Theme > Mix).
     pub theme_mix: crate::settings::ThemeMix,
     /// Accent color preset.
@@ -2129,6 +2131,8 @@ impl Default for Editor {
             coalesce_strokes: false,
             dab_budget_ms: 0.0,
             theme: crate::settings::ThemePreset::Graphite,
+            atelier_workspace: Default::default(),
+            atelier_shelf: true,
             theme_mix: Default::default(),
             accent: crate::settings::AccentPreset::Terracotta,
             custom_accent: [0xE0, 0x7A, 0x4F],
@@ -2546,6 +2550,8 @@ impl Editor {
             focal_mm: self.preferred_focal_mm,
             recent_files: self.recent_files.clone(),
             theme: self.theme,
+            atelier_workspace: self.atelier_workspace,
+            atelier_shelf: self.atelier_shelf,
             theme_mix: self.theme_mix,
             accent: self.accent,
             custom_accent: self.custom_accent,
@@ -2706,6 +2712,8 @@ impl Editor {
     /// scale and the default viewport background.
     pub fn reset_theme(&mut self) {
         self.theme = crate::settings::ThemePreset::default();
+        self.atelier_workspace = Default::default();
+        self.atelier_shelf = true;
         self.theme_mix = Default::default();
         self.high_contrast = false;
         self.accent = crate::settings::AccentPreset::default();
@@ -2894,6 +2902,8 @@ impl Editor {
         self.preferred_appearance = ViewportPreferences::from_document(self);
         self.recent_files = s.recent_files.clone();
         self.theme = s.theme;
+        self.atelier_workspace = s.atelier_workspace;
+        self.atelier_shelf = s.atelier_shelf;
         self.theme_mix = s.theme_mix;
         self.accent = s.accent;
         self.custom_accent = s.custom_accent;
@@ -20060,6 +20070,28 @@ mod tests {
         assert!(e.save(&good));
         assert!(e.save_error.is_none() && !e.is_modified());
         let _ = std::fs::remove_file(&good);
+    }
+
+    #[test]
+    fn atelier_is_opt_in_and_remembers_the_workflow_without_changing_layouts() {
+        use crate::settings::{Settings, ThemePreset, Workspace};
+        let mut ed = Editor::default();
+        let original = crate::custom_layout::export(&ed);
+        assert_eq!(Settings::from_text("").theme, ThemePreset::Graphite);
+        ed.theme = ThemePreset::Atelier;
+        ed.atelier_workspace = Workspace::Presentation;
+        ed.atelier_shelf = false;
+        let saved = ed.settings().to_text();
+        let mut reopened = Editor::default();
+        reopened.apply_settings(&Settings::from_text(&saved));
+        assert_eq!(reopened.theme, ThemePreset::Atelier);
+        assert_eq!(reopened.atelier_workspace, Workspace::Presentation);
+        assert!(!reopened.atelier_shelf);
+        assert_eq!(crate::custom_layout::export(&reopened), original);
+        reopened.reset_theme();
+        assert_eq!(reopened.theme, ThemePreset::Graphite);
+        assert_eq!(reopened.atelier_workspace, Workspace::Sculpt);
+        assert!(reopened.atelier_shelf);
     }
 
     #[test]

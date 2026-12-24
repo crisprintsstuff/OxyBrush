@@ -305,6 +305,7 @@ pub enum Icon {
     Zoom,
     Solo,
     Shading,
+    PaintStroke,
     Xray,
     Wireframe,
     Transform,
@@ -621,6 +622,23 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             p.rect_stroke(back, 1.0, s, egui::StrokeKind::Inside);
             p.rect_filled(front, 1.0, c.gamma_multiply(0.18));
             p.rect_stroke(front, 1.0, s, egui::StrokeKind::Inside);
+        }
+        Icon::PaintStroke => {
+            let point = |x, y| ctr + vec2(x * r, y * r);
+            p.add(Shape::closed_line(
+                vec![point(-0.25, 0.05), point(0.49, -0.72), point(0.73, -0.48), point(-0.04, 0.27)],
+                s,
+            ));
+            p.add(Shape::line(
+                vec![
+                    point(-0.27, 0.06),
+                    point(-0.57, 0.24),
+                    point(-0.72, 0.69),
+                    point(-0.32, 0.59),
+                    point(-0.04, 0.27),
+                ],
+                s,
+            ));
         }
         Icon::Shading => {
             // A ball with a shaded hollow: ambient occlusion and cavity.
