@@ -68,6 +68,12 @@ Alternate the order across several runs. Compare dab counts and the digest
 of the final positions, normals, chunk bounds and per-sample dirty chunk lists.
 The digest is only a comparison aid within the same build environment.
 
+## Fur gradients
+
+1. Grow fur and open **Materials > Fur > Coat color**. Enable **Custom color** and **Separate tip color**. Set contrasting root and tip colors.
+2. Move **Gradient center** toward the tip to extend the root color. Reduce **Gradient spread** for a sharper transition. Check that each continuous drag takes one Undo and Redo restores the result.
+3. Save and reopen the project. Verify both colors, slider values and grooming. Older two-color coats start at 50% center and 100% spread.
+
 ## Dense mesh capacity
 
 Start with a small offscreen run on the same adapter and driver used for sculpting.

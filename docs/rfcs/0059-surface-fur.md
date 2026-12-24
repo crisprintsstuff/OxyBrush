@@ -46,6 +46,18 @@ The optional `FUR1` project section stores parameters, a topology signature,
 and bounded root records. Loading remaps face indices as meshes are packed
 into chunks. An older reader can skip the section and open the sculpt.
 
+## Coat gradients
+
+With separate root and tip colors, **Gradient center** sets the midpoint
+along the strand (0–100%) and **Gradient spread** sets the transition width
+(1–100%). The renderer interpolates height across the ribbon and mixes linear
+colors per pixel. A continuous slider drag updates the preview in one Undo step.
+
+Keep the original colors in `FCL1`. Only nondefault controls add an optional
+`FCG1` section after it, containing three bytes for version 1, center and
+spread. Missing or damaged settings keep the original linear gradient
+(50% center and 100% spread). Older readers can skip the extra section.
+
 ## Guide grooming
 
 Prepare a sparse set of guides on a worker when Comb is first used. Pick

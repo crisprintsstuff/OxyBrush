@@ -152,7 +152,8 @@ fn vs_main_instanced(v: VsIn, inst: InstIn) -> VsOut {
     o.view_pos = vp;
     // Paint is stored as the sRGB color the user picked; shade in linear.
     if (piece.fur_root.w > 0.5) {
-        o.paint = mix(piece.fur_root.rgb, piece.fur_tip.rgb, clamp(v.position.y, 0.0, 1.0));
+        // Pass height to the fragment shader so narrow transitions can fall between vertices.
+        o.paint = vec3<f32>(v.position.y, 0.0, 0.0);
     } else {
         o.paint = linear_vertex_paint(v.paint);
     }
@@ -529,15 +530,21 @@ fn fs_main(
     // came out brighter than both sides: a bright outline around every
     // painted area. Now the edge eases from the material into the color.
     let color_map = piece.material.w > 0.5;
-    let paint_w = smoothstep(0.0, 0.9, distance(i.paint, vec3<f32>(1.0))) * u.floor_center.z;
     let has_fur_colors = piece.fur_root.w > 0.5;
+    var paint = i.paint;
+    if (has_fur_colors) {
+        let center = piece.fur_root.w - 1.0;
+        let t = clamp((i.paint.x - center) / piece.fur_tip.w + 0.5, 0.0, 1.0);
+        paint = mix(piece.fur_root.rgb, piece.fur_tip.rgb, t);
+    }
+    let paint_w = smoothstep(0.0, 0.9, distance(paint, vec3<f32>(1.0))) * u.floor_center.z;
     if (paint_w > 0.0 && !has_fur_colors) {
         let lum = dot(color, vec3<f32>(0.299, 0.587, 0.114));
-        color = mix(color, i.paint * lum * (1.0 + 0.6 * paint_w), paint_w);
+        color = mix(color, paint * lum * (1.0 + 0.6 * paint_w), paint_w);
     }
     if (has_fur_colors) {
         let lum = dot(color, vec3<f32>(0.299, 0.587, 0.114));
-        color = i.paint * lum;
+        color = paint * lum;
     }
     if (piece.flags.x > 0.5 && !has_fur_colors) {
         var gc = i.group_color;
@@ -579,7 +586,7 @@ fn fs_main(
         // Keep enough geometric shading to see the form, using the same
         // palette even when a mask or face-group display is enabled.
         let shade = 0.4 + 0.6 * max(n.z, 0.0);
-        color = i.paint * shade;
+        color = paint * shade;
     }
     var out: FsOut;
     out.color = vec4<f32>(color, 1.0);
