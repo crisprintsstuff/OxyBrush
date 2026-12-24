@@ -41,6 +41,13 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 9. **Brush presets:** in the right panel, click **Presets…**, try a starter preset, then save your own brush and right-click it > **Copy brush code**. Paste that code into the **Paste a brush code** field on another computer (or after deleting the preset) to get the brush back.
 10. **Alphas and selection:** pick an alpha (right panel > Alpha, e.g. Scales), set Stroke mode to **Stamp** and drag on the model. Try the **Stabilizer** slider for smooth lines. **Ctrl+drag** on empty space to mask a rectangle (press **L** for lasso), **Ctrl+Shift+drag** to show only part of the model.
 
+## Duplicating sculpt layers
+
+1. Enable **Living strokes** and **Save strokes with the project**. Sculpt in a new layer, name it, set its strength to 60% and hide it.
+2. Choose **Pieces > Duplicate**. Undo, pause for a frame, then redo. Show the copied layer and set it to 35%. Confirm the original remains hidden at 60%.
+3. Save and reopen the `.oxb` with Living strokes enabled. Check both layer names, strengths and eye toggles. Change the original and verify the copy stays put.
+4. Repeat on a piece with subdivision levels.
+
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.

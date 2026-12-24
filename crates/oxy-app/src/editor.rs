@@ -7755,20 +7755,20 @@ impl Editor {
     }
 
     pub fn duplicate_active(&mut self, mirror_axis: Option<Axis>) {
-        let started = std::time::Instant::now();
         if !self.need_piece() {
             return;
         }
+        self.pointer_up();
+        self.living_end_drag();
+        let started = std::time::Instant::now();
         let src = self.scene.active();
-        // A piece with subdivision levels keeps them (#366): the copy gets
-        // the stack too, mirrored with the mesh for a mirror duplicate.
         let mut multires = src.multires.clone();
-        let mut data = match multires.as_mut() {
-            Some(mr) => mr.export_active(&src.mesh),
-            None => src.mesh.to_data(),
-        };
         let reflection = mirror_axis.map(|axis| Vec3::ONE - 2.0 * axis.vector());
-        if let Some(scale) = reflection {
+        let (mesh, strokes, groups) = if let Some(scale) = reflection {
+            let mut data = match multires.as_mut() {
+                Some(mr) => mr.export_active(&src.mesh),
+                None => src.mesh.to_data(),
+            };
             match multires.as_mut() {
                 Some(mr) => mr.mirror(&mut data, scale),
                 None => {
@@ -7776,11 +7776,17 @@ impl Editor {
                     data.flip_winding();
                 }
             }
-        }
-        let mesh = Mesh::from_data(data);
-        if let Some(mr) = multires.as_mut() {
-            mr.bind(&mesh);
-        }
+            let mesh = Mesh::from_data(data);
+            if let Some(mr) = multires.as_mut() {
+                mr.bind(&mesh);
+            }
+            (mesh, Vec::new(), Vec::new())
+        } else {
+            // Stroke deltas and subdivision bindings index the current mesh.
+            // Rebuilding from MeshData can reorder the vertices.
+            let (strokes, groups) = self.living.copy_for_piece(src);
+            (src.mesh.clone(), strokes, groups)
+        };
         let base = if reflection.is_some() { format!("{} (mirror)", src.name) } else { src.name.clone() };
         let symmetry_center = src.symmetry_center.map(|c| c * reflection.unwrap_or(Vec3::ONE));
         let symmetry = src.symmetry;
@@ -7799,7 +7805,13 @@ impl Editor {
             },
             if reflection.is_some() { "Mirror duplicate" } else { "Duplicate" },
         );
-        self.status = format!("Created {name}");
+        let doc = &mut self.documents[self.active_document];
+        let copy = doc.scene.active();
+        let entry = doc.history.newest_id().expect("duplicate has an undo entry");
+        self.status = match doc.living.paste_for_pieces(&[(copy.id, &copy.mesh, &strokes, &groups)], entry) {
+            Ok(_) => format!("Created {name}"),
+            Err(_) => format!("Created {name} (copy's living strokes baked: stroke budget full)"),
+        };
         self.performance_operation = Some(crate::performance_report::Operation::Duplicate {
             elapsed: started.elapsed(),
             mirrored: reflection.is_some(),
@@ -22826,6 +22838,93 @@ Connections: {
         e.living.enabled = true;
         *e.symmetry_mut_for_test() = Symmetry::default();
         e
+    }
+
+    #[test]
+    fn duplicate_keeps_independent_sculpt_layers_through_undo_and_reopen() {
+        for multires in [false, true] {
+            let mut e = with_living();
+            if multires {
+                e.add_level();
+                wait_job(&mut e);
+            }
+            let source = e.scene.active().id;
+            e.living_new_layer();
+            drag(&mut e, Vec2::new(350.0, 300.0), Vec2::new(450.0, 305.0));
+            let stroke = e.living.listed(source)[0].id;
+            let group = e.living.listed(source)[0].group.unwrap();
+            e.living_rename_group(group, "Surface detail");
+            e.living_set_group_strength(group, 0.6);
+            e.living_toggle_group(group);
+            let hidden = e.scene.active().mesh.positions.clone();
+
+            e.duplicate_active(None);
+            let copy = e.scene.active().id;
+            assert_ne!(copy, source);
+            assert_eq!(e.scene.active().mesh.positions, hidden);
+            let new_stroke = e.living.listed(copy)[0];
+            assert_ne!(new_stroke.id, stroke);
+            let new_group = new_stroke.group.unwrap();
+            assert_ne!(new_group, group);
+            let layer = e.living.group(new_group).unwrap();
+            assert_eq!((layer.name.as_str(), layer.strength, layer.visible), ("Surface detail", 0.6, false));
+
+            e.undo();
+            e.living_sync(); // The UI runs this between Undo and Redo.
+            assert!(e.scene.get(copy).is_none());
+            e.redo();
+            e.living_sync();
+            assert_eq!(e.scene.active().id, copy);
+            assert_eq!(e.living.listed(copy)[0].group, Some(new_group));
+            e.living_toggle_group(new_group);
+            e.living_set_group_strength(new_group, 0.35);
+            assert_ne!(e.scene.active().mesh.positions, hidden);
+            assert_eq!(e.scene.get(source).unwrap().mesh.positions, hidden);
+            assert!(!e.living.group(group).unwrap().visible);
+            assert_eq!(e.living.group(group).unwrap().strength, 0.6);
+
+            let path = std::env::temp_dir().join(format!("oxy-duplicate-layers-{}-{multires}.oxb", std::process::id()));
+            assert!(e.save(&path));
+            let mut reopened = with_living();
+            assert!(reopened.open_project_now(&path));
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(reopened.scene.pieces.len(), 2);
+            for (piece, (strength, visible)) in reopened.scene.pieces.iter().zip([(0.6, false), (0.35, true)]) {
+                let layers = reopened.living.groups_of(piece.id);
+                assert_eq!(layers.len(), 1);
+                let layer = layers[0];
+                assert_eq!((layer.name.as_str(), layer.strength, layer.visible), ("Surface detail", strength, visible));
+                assert_eq!(piece.multires.is_some(), multires);
+            }
+            reopened.scene.set_active(0);
+            let source = reopened.scene.active().id;
+            let group = reopened.living.groups_of(source)[0].id;
+            let copy = reopened.scene.pieces[1].id;
+            let copy_positions = reopened.scene.pieces[1].mesh.positions.clone();
+            let before = reopened.scene.active().mesh.positions.clone();
+            reopened.living_toggle_group(group);
+            reopened.living_set_group_strength(group, 0.9);
+            assert_ne!(reopened.scene.active().mesh.positions, before);
+            assert_eq!(reopened.scene.pieces[1].mesh.positions, copy_positions);
+            let layer = reopened.living.groups_of(copy)[0];
+            assert_eq!((layer.strength, layer.visible), (0.35, true));
+        }
+    }
+
+    #[test]
+    fn duplicate_bakes_only_the_copy_when_the_stroke_budget_is_full() {
+        let mut e = with_living();
+        e.living_new_layer();
+        drag(&mut e, Vec2::new(350.0, 300.0), Vec2::new(450.0, 305.0));
+        let source = e.scene.active().id;
+        let group = e.living.groups_of(source)[0].id;
+        let sculpted = e.scene.active().mesh.positions.clone();
+        e.living.budget_mb = 0;
+        e.duplicate_active(None);
+        assert!(e.status.contains("baked"), "{}", e.status);
+        assert_eq!(e.scene.active().mesh.positions, sculpted);
+        assert!(e.living.listed(e.scene.active().id).is_empty());
+        assert_eq!(e.living.groups_of(source)[0].id, group);
     }
 
     #[test]

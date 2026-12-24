@@ -52,6 +52,13 @@ History section) opens the Strokes panel for the active piece.
   pass", "Scales"). A group row has its own strength slider and eye toggle,
   which makes it a sculpt layer. Groups can be renamed, merged and
   ungrouped.
+- **Pieces > Duplicate** assigns fresh stroke and group IDs to the copy.
+  It preserves vertex order so the same deltas apply on both plain and
+  subdivided meshes. Strength and visibility save with each piece in
+  `STRK`. Undo and Redo move the copy and its layers together. If the
+  copy would exceed the stroke budget, only its surface is copied and
+  the status bar reports the baked result. Mirror duplicate and linked
+  copies keep their existing behavior.
 - **Bake:** "Bake all" flattens everything into the base mesh and clears the
   list, to save memory or before sharing a file.
 
