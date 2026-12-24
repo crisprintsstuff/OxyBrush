@@ -26,6 +26,7 @@ pub enum UiAction {
     ExportMorph,
     ExportScreenshot(crate::snapshot::Options),
     ExportCameraViewport,
+    SaveShot(crate::shot_preview::RenderOutput),
     /// Save, then perform the pending action (from the unsaved-changes prompt).
     SaveThenContinue,
     /// Load a grayscale image as a brush alpha.
@@ -1153,6 +1154,7 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     } else {
         split_view_overlay(ui, ed, canvas);
     }
+    crate::shot_preview::tick(ui.ctx(), ed);
     let viewing_shot = ed.viewing_shot().is_some();
     // Overlays: keep them out of the way of the welcome window.
     if !ed.show_welcome && !viewing_shot {
@@ -1209,6 +1211,11 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     }
     if let Some(export) = crate::shot_camera::window(ui.ctx(), ed) {
         action = Some(export);
+    }
+    if let Some(output) = ed.shot_preview.save_requested.take()
+        && action.is_none()
+    {
+        action = Some(UiAction::SaveShot(output));
     }
     (action, canvas)
 }

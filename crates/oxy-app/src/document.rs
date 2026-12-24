@@ -63,6 +63,8 @@ pub struct Document {
     // Camera & View
     pub camera: Camera,
     pub(crate) shot_view: bool,
+    pub(crate) shot_focus_pick: bool,
+    pub(crate) shot_focus_marker: Option<(u32, Vec3)>,
     /// Only the explicitly unlocked camera can move. Never saved with the shot.
     pub(crate) movable_shot: Option<u32>,
     pub(crate) shot_edit_before: Option<oxy_doc::cameras::ShotCameras>,
@@ -342,6 +344,8 @@ impl Document {
             proxies: Default::default(),
             camera,
             shot_view: false,
+            shot_focus_pick: false,
+            shot_focus_marker: None,
             movable_shot: None,
             shot_edit_before: None,
             snap_orbit: None,

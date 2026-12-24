@@ -176,6 +176,8 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
    - Orbit with a left drag. Pan and zoom with your navigation bindings and the view strip. Try Shift+MMB and Ctrl+MMB in the middle-button preset. Undo and redo a long drag in one step.
    - Zoom an orthographic shot and check the frame height changes. Return to perspective and check the focal length. Export a PNG, save and reopen the project, then compare framing and pixel dimensions.
    - Switch shots or press Escape and return to Camera view. Check the camera is locked again and the sculpt view has stayed in place. Switching to split view should exit Camera view.
+   - Pick focus on the sculpt, enable depth of field, set an aperture and choose Viewport lights. Render a CPU preview at 320 × 480. Adjust exposure and save the finished preview PNG. Set 32 samples and render a PNG at the same size. Compare decoded pixels, then save and reopen the project and check the camera settings.
+   - Switch the output to 1920 × 1080. Compare framing with the smaller preview and try GPU preview. Check orthographic framing with Studio lights. Start a full render, cancel it and verify no partial image is offered. Repeat with HDR and save the result from the original tab.
 5. **Cloth Filter.** Change Gravity from zero to 0.07. The Gravity and resistance controls should stay in place as the first effect activates.
 
 ## 4.5.0 smoke test

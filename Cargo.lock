@@ -2744,6 +2744,7 @@ dependencies = [
 name = "oxy-app"
 version = "5.6.1"
 dependencies = [
+ "bytemuck",
  "dirs",
  "egui",
  "egui-wgpu",
