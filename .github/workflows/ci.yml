@@ -65,6 +65,8 @@ jobs:
           cargo test -p oxy-render --lib -- --ignored --test-threads=1
           cargo test -p oxy-render --test xray -- --ignored
           cargo test -p oxy-render --test matcap_color -- --ignored
+          cargo run --locked -p oxy-render --example mesh_capacity -- smoke
+          cargo run --locked -p oxy-render --example mesh_capacity -- capacity-smoke
           cargo test -p oxy-app viewport_camera_export_uses_the_saved_frame -- --ignored
       - run: cargo build -p oxy-app
       - run: xvfb-run -a -s "-screen 0 1600x1000x24" env XDG_RUNTIME_DIR=/tmp ./target/debug/oxybrush --demo --screenshot screenshot.png

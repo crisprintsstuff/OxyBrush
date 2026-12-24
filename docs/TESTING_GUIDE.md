@@ -62,6 +62,36 @@ Alternate the order across several runs. Compare dab counts and the digest
 of the final positions, normals, chunk bounds and per-sample dirty chunk lists.
 The digest is only a comparison aid within the same build environment.
 
+## Dense mesh capacity
+
+Start with a small offscreen run on the same adapter and driver used for sculpting.
+
+```sh
+cargo run --locked --release -p oxy-render --example mesh_capacity -- smoke
+cargo run --locked --release -p oxy-render --example mesh_capacity -- capacity-smoke
+```
+
+- `smoke`, `1m`, `10m`, `25m-quads` and a path to an `.oxb` load a piece,
+  duplicate it and draw on the copy. Use a project with an editable, visible
+  surface on the active piece. The probe never saves changes.
+- `capacity-smoke` and `capacity-20m` use a single sphere. They redraw, zoom,
+  orbit, draw and undo using the desktop viewport's page selection.
+- `human-l1` through `human-l8` exercise the same steps on the bundled male
+  base with lower subdivision levels retained. Add `-preview` at level 4
+  or above to measure the progressive return from a level 3 preview.
+
+Compare the active mesh buffer breakdown, resident and peak process memory,
+unique viewport buffers and page counts at the same stages. Shared topology
+is counted once in the initial mesh breakdown. GPU allocator statistics
+depend on the backend. Windows also reports system commit and its limit.
+Keep the last stage name if a run fails.
+
+**Large presets can exhaust RAM or GPU memory.** Only increase the size
+with enough headroom. The `325m`, `650m`, `900m` and `1b` stress presets
+specify approximate triangle counts. They are hardware probes, not supported
+project sizes. The existing 4 GiB decoded limit per project section still
+applies to saved projects.
+
 ## Duplicating sculpt layers
 
 1. Enable **Living strokes** and **Save strokes with the project**. Sculpt in a new layer, name it, set its strength to 60% and hide it.

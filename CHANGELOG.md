@@ -22,6 +22,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 ### Changed
 
 - **Dense sculpt strokes.** Large brush dabs reuse face normals across neighboring vertices. Each moved vertex expands each affected chunk’s bounds once. Small dabs keep the direct normal calculation.
+- Dense meshes use less memory for face references and visibility. Quad spheres build one row at a time and report quad counts without indexing every edge. A [capacity probe](docs/TESTING_GUIDE.md#dense-mesh-capacity) measures memory through viewport updates and edits. For Rust callers, `Mesh::vertex_triangles` now returns a `VertexFaces` view that iterates over `u32` IDs by value.
 - **Subdivision memory.** Duplicate, Undo and background operations can share unchanged subdivision levels. Editing a copy keeps the original geometry, paint and UVs intact.
 - **Progressive preview for dense sculpts** in Preferences > General uses a lower subdivision level during camera movement and restores full detail after you stop. It starts off. Launch with `--profile-navigation` to compare detail reload times in the performance report.
 - **Dense mesh viewport.** Large pieces can span several GPU buffers. The viewport loads the sections needed by both panes and can release off-screen sections as you navigate. Pieces with a single face group use less color memory.
