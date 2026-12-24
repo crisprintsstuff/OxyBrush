@@ -41,6 +41,12 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 9. **Brush presets:** in the right panel, click **Presets…**, try a starter preset, then save your own brush and right-click it > **Copy brush code**. Paste that code into the **Paste a brush code** field on another computer (or after deleting the preset) to get the brush back.
 10. **Alphas and selection:** pick an alpha (right panel > Alpha, e.g. Scales), set Stroke mode to **Stamp** and drag on the model. Try the **Stabilizer** slider for smooth lines. **Ctrl+drag** on empty space to mask a rectangle (press **L** for lasso), **Ctrl+Shift+drag** to show only part of the model.
 
+## Find command
+
+1. Open **Find command** in Atelier or press **Ctrl+K**. Type `view > camera > ortho`. Check the menu path and current shortcut, then press Enter to toggle the camera.
+2. Search for `view camera`. Scroll through the results, use the arrow keys and click **Front view**. Check that the camera faces the front.
+3. Rebind Orthographic and check that the result shows the new key. Press Escape to dismiss the search. Open the brush finder with Space and confirm it still shows compact brush and preset rows.
+
 ## Dense sculpt strokes
 
 Run the CPU benchmark in a release build. Change `1m` to `10m` for the
