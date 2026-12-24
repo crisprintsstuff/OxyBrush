@@ -17728,6 +17728,42 @@ mod tests {
     }
 
     #[test]
+    fn fur_twist_preview_is_transient_until_applied_and_reopens_with_undo() {
+        use oxy_mesh::fur::{Coat, LockStyle, Settings};
+
+        let mut e = editor();
+        let piece = e.scene.active_mut();
+        piece.fur = Some(Arc::new(Coat::generate(&piece.mesh.to_data(), Settings::for_span(2.0))));
+        e.brush_radius_pt = 80.0;
+        e.toggle_fur_lock_picker();
+        e.pointer = e.camera.project(Vec3::ZERO, e.canvas_size());
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        let original = e.scene.active().fur.clone().unwrap();
+        let anchor = original.locks[0].anchor;
+        e.open_fur_style(false);
+        let (_, preview) = e.fur_style_preview().unwrap();
+        assert_eq!(*preview.styles, [LockStyle::Twist { anchor, turns: 1.0 }]);
+        assert!(Arc::ptr_eq(e.scene.active().fur.as_ref().unwrap(), &original));
+        let saved = format::decode(&format::encode(&e.scene_data())).unwrap();
+        assert!(saved.pieces[0].fur.as_ref().unwrap().styles.is_empty());
+        e.cancel_fur_style();
+        assert!(e.fur_style_preview().is_none());
+        assert_eq!(e.history.undo_labels().last(), Some("Create fur lock"));
+
+        e.open_fur_style(false);
+        e.apply_fur_style();
+        let styled = e.scene.active().fur.clone().unwrap();
+        assert_eq!(e.history.undo_labels().last(), Some("Twist fur lock"));
+        assert_eq!(styled.styles, preview.styles);
+        e.undo();
+        assert!(Arc::ptr_eq(e.scene.active().fur.as_ref().unwrap(), &original));
+        e.redo();
+        let reopened = Scene::from_data(format::decode(&format::encode(&e.scene_data())).unwrap()).unwrap();
+        assert_eq!(reopened.active().fur.as_ref().unwrap().styles, styled.styles);
+    }
+
+    #[test]
     fn fur_color_changes_are_undoable_without_replacing_the_coat() {
         use oxy_mesh::fur::{Coat, Colors, Settings};
 
@@ -17923,7 +17959,7 @@ mod tests {
 
     #[test]
     fn paused_fur_rebinds_after_remesh_save_and_reopen_and_undoes_once() {
-        use oxy_mesh::fur::{Coat, Settings};
+        use oxy_mesh::fur::{Coat, LockStyle, Settings};
         let mut e = editor();
         let mesh = &e.scene.active().mesh;
         let mut coat = Coat::generate(&mesh.to_data(), Settings::for_span(2.0));
@@ -17933,6 +17969,17 @@ mod tests {
         let index = coat.add_lock(mesh, hit, 0.35).unwrap();
         assert!(coat.lay_lock(mesh, index, Vec2::ZERO, Vec3::X, 0.35));
         assert!(coat.move_lock_point(index, 1, Vec2::new(0.3, -0.4)));
+        coat.settings.length = 0.45;
+        let anchor = coat.locks[index].anchor;
+        assert!(coat.set_lock_style(anchor, LockStyle::Twist { anchor, turns: -1.5 }));
+        let partners = [-0.24, 0.0, 0.24].map(|x| {
+            let point = Vec3::new(x, 0.60, 0.8).normalize();
+            let i = coat.add_lock(mesh, oxy_mesh::RayHit { point, normal: point, ..hit }, 0.11).unwrap();
+            coat.locks[i].anchor
+        });
+        let braid = LockStyle::Braid { anchors: partners, spacing: 0.14, tightness: 0.65 };
+        assert!(coat.set_lock_style(partners[0], braid));
+        assert_eq!(coat.style_profiles(mesh).iter().flatten().count(), 4);
         e.scene.active_mut().fur = Some(Arc::new(coat));
         e.remesh_active();
         wait_job(&mut e);
@@ -17940,7 +17987,10 @@ mod tests {
         assert!(!paused.fits(&e.scene.active().mesh));
         assert!(paused.rebind_source.is_some());
         assert!(paused.locks[index].rebind_heading.dot(Vec3::X) > 0.9);
-        let data = format::decode(&format::encode(&e.scene_data())).unwrap();
+        let path = std::env::temp_dir().join(format!("oxy-fur-styles-{}.oxb", std::process::id()));
+        format::save(&e.scene_data(), &path).unwrap();
+        let data = format::load(&path).unwrap();
+        assert_eq!(data.pieces[0].fur.as_ref().unwrap().styles, paused.styles);
         assert_eq!(data.pieces[0].fur.as_ref().unwrap().locks, paused.locks);
         let mut reopened = editor();
         reopened.scene = Scene::from_data(data).unwrap();
@@ -17956,7 +18006,16 @@ mod tests {
         assert!(rebound.fits(&piece.mesh), "{}", reopened.status);
         assert!(rebound.groom.as_ref().unwrap().is_combed());
         assert!(rebound.roots.len() >= paused.roots.len() * 9 / 10);
-        assert_eq!(rebound.locks.len(), 1);
+        assert_eq!(rebound.locks.len(), 4);
+        let [anchor, a, b, c] = [0, 1, 2, 3].map(|i| rebound.locks[i].anchor);
+        assert_eq!(
+            *rebound.styles,
+            [
+                LockStyle::Twist { anchor, turns: -1.5 },
+                LockStyle::Braid { anchors: [a, b, c], spacing: 0.14, tightness: 0.65 },
+            ]
+        );
+        assert_eq!(rebound.style_profiles(&piece.mesh).iter().flatten().count(), 4);
         assert_eq!(rebound.locks[index].points, paused.locks[index].points);
         let guide = rebound.lock_guide(&piece.mesh, index).unwrap();
         assert!((*guide.last().unwrap() - guide[0]).dot(Vec3::X) > 0.0);
@@ -17965,6 +18024,13 @@ mod tests {
         assert_eq!(reopened.scene.active().fur.as_ref(), Some(&paused));
         reopened.redo();
         assert_eq!(reopened.scene.active().fur.as_ref(), Some(&rebound));
+        format::save(&reopened.scene_data(), &path).unwrap();
+        let saved = Scene::from_data(format::load(&path).unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let restored = saved.active().fur.as_ref().unwrap();
+        assert_eq!(restored.styles, rebound.styles);
+        assert_eq!(restored.locks, rebound.locks);
+        assert_eq!(restored.style_profiles(&saved.active().mesh).iter().flatten().count(), 4);
     }
 
     #[test]

@@ -369,6 +369,7 @@ impl Change {
                                     + std::mem::size_of_val(lock.points.as_slice())
                             })
                             .sum::<usize>()
+                        + std::mem::size_of_val(coat.styles.as_slice())
                         + coat.rebind_source.as_deref().map_or(0, std::mem::size_of_val)
                         + coat.lengths.as_deref().map_or(0, std::mem::size_of_val)
                         + coat.groom.as_ref().map_or(0, |groom| {

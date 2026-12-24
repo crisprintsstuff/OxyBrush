@@ -7,6 +7,7 @@ use oxy_doc::Piece;
 use oxy_history::Step;
 use oxy_mesh::fur::{
     Coat, Colors, CombSegment, GroomSweep, LengthTool, MAX_LOCK_POINTS, MAX_LOCKS, MAX_ROOTS, Region, Settings,
+    StyleProfile, profile_taper,
 };
 use oxy_mesh::{Aabb, Mesh, RayHit};
 use oxy_render::Camera;
@@ -16,6 +17,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod strand_pick;
+mod styles;
 
 const STRAND_FLAG: u64 = 1 << 61;
 // Slots 1–32 identify edited lock ribbons. Slot zero is the host's standard ribbon.
@@ -43,16 +45,42 @@ fn instance_key(host: u64, slot: usize) -> u64 {
 
 pub fn keeps_strand_source(id: u64, coat: &Coat) -> bool {
     let slot = strand_slot(id);
-    slot == 0 || coat.locks.get(slot - 1).is_some_and(|lock| !lock.points.is_empty())
+    slot == 0
+        || coat.locks.get(slot - 1).is_some_and(|lock| !lock.points.is_empty() || coat.style_at(lock.anchor).is_some())
+}
+
+pub fn draw_coat<'a>(piece: &'a Piece, preview: Option<&'a (u64, Arc<Coat>)>) -> Option<&'a Arc<Coat>> {
+    preview.filter(|(id, _)| *id == piece.id).map(|(_, coat)| coat).or(piece.fur.as_ref())
 }
 
 fn strand_mesh(profile: &[Vec2]) -> Mesh {
     let mut points = Vec::with_capacity(profile.len() * 2);
     for &point in profile {
-        let half_width = oxy_mesh::fur::profile_taper(point.x, [0.50, 0.39, 0.22, 0.015]);
+        let half_width = profile_taper(point.x, [0.50, 0.39, 0.22, 0.015]);
         points.push(Vec3::new(-half_width, point.x, point.y));
         points.push(Vec3::new(half_width, point.x, point.y));
     }
+    ribbon_mesh(points)
+}
+
+fn styled_ribbon(profile: &StyleProfile) -> Mesh {
+    let samples = &profile.points;
+    let mut side = Vec3::X;
+    let mut points = Vec::with_capacity(samples.len() * 2);
+    for (i, &center) in samples.iter().enumerate() {
+        let before = samples[i.saturating_sub(1)];
+        let after = samples[(i + 1).min(samples.len() - 1)];
+        let tangent = (after - before).normalize_or(Vec3::Y);
+        side = (side - tangent * side.dot(tangent)).normalize_or(tangent.any_orthonormal_vector());
+        let along = i as f32 / (samples.len() - 1) as f32;
+        let width = profile_taper(along, [0.50, 0.39, 0.22, 0.015]) * profile.width;
+        points.push(center - side * width);
+        points.push(center + side * width);
+    }
+    ribbon_mesh(points)
+}
+
+fn ribbon_mesh(points: Vec<Vec3>) -> Mesh {
     let triangles =
         (0..(points.len() - 2) as u32).step_by(2).flat_map(|i| [[i, i + 1, i + 2], [i + 1, i + 3, i + 2]]).collect();
     Mesh::new(points, triangles)
@@ -61,6 +89,7 @@ fn strand_mesh(profile: &[Vec2]) -> Mesh {
 struct DrawGroup {
     transforms: Arc<Vec<Mat4>>,
     ribbon: Option<Mesh>,
+    style: Option<StyleProfile>,
 }
 
 struct DrawCache {
@@ -99,11 +128,11 @@ impl Preview {
         self.cache.get_mut(&strand_host(source)?)?.groups.get_mut(slot)?.ribbon.as_mut()
     }
 
-    pub fn draws(&mut self, hosts: &[&Piece]) -> Vec<InstanceDraw> {
+    pub fn draws(&mut self, hosts: &[&Piece], style_preview: Option<&(u64, Arc<Coat>)>) -> Vec<InstanceDraw> {
         self.cache.retain(|id, _| hosts.iter().any(|p| p.id == *id));
         let mut draws = Vec::new();
         for host in hosts {
-            let Some(coat) = &host.fur else { continue };
+            let Some(coat) = draw_coat(host, style_preview) else { continue };
             let versions = versions(&host.mesh);
             let old = self.cache.get(&host.id);
             if old.is_none_or(|cached| !Arc::ptr_eq(&cached.coat, coat) || cached.versions != versions) {
@@ -138,7 +167,8 @@ impl Preview {
             let settings = cached.coat.settings;
             // Use the near side of the coat so a large foreground patch
             // retains detail even when the middle of the piece is distant.
-            let radius = 0.5 * cached.roots.extent().length() + 1.8 * settings.length;
+            let extension = if cached.coat.styles.is_empty() { 1.8 } else { 3.5 };
+            let radius = 0.5 * cached.roots.extent().length() + extension * settings.length;
             let near = cached.roots.center() - forward * radius;
             let spacing_px = settings.spacing.max(2.0 * settings.width) / camera.world_per_pixel(near, height_px);
             let tier = density_tier(spacing_px, pane.map_or(0, |pane| cached.tiers[pane]));
@@ -169,13 +199,25 @@ fn cache_draws(
         .filter(|old| old.versions[0] == versions[0] && old.coat.topology == coat.topology)
         .map_or_else(|| coat.fits(&host.mesh), |old| old.bound);
     let tiers = old.as_ref().map_or([0; 2], |cached| cached.tiers);
-    let slots = coat.locks.iter().rposition(|lock| !lock.points.is_empty()).map_or(1, |index| index + 2);
+    let mut styles = if bound { coat.style_profiles(&host.mesh) } else { Vec::new() };
+    let slots = coat
+        .locks
+        .iter()
+        .enumerate()
+        .rposition(|(index, lock)| !lock.points.is_empty() || styles.get(index).is_some_and(Option::is_some))
+        .map_or(1, |index| index + 2);
     let mut transforms = vec![Vec::new(); slots];
     let mut roots = Aabb::EMPTY;
     let mut count = 0;
     if bound {
         for strand in coat.strands(&host.mesh) {
-            transforms[strand.lock.map_or(0, |index| index + 1)].push(strand.transform);
+            let style = strand.lock.and_then(|index| styles.get(index)?.as_ref());
+            let slot = strand
+                .lock
+                .filter(|&index| style.is_some() || !coat.locks[index].points.is_empty())
+                .map_or(0, |index| index + 1);
+            let transform = style.map_or(strand.transform, |style| style.transform(&strand));
+            transforms[slot].push(transform);
             roots.grow(strand.transform.w_axis.truncate());
             count += 1;
         }
@@ -184,16 +226,21 @@ fn cache_draws(
         .into_iter()
         .enumerate()
         .map(|(slot, transforms)| {
-            let ribbon = if slot == 0 || transforms.is_empty() {
-                None
-            } else {
-                let points = &coat.locks[slot - 1].points;
-                old.as_mut()
-                    .filter(|old| old.coat.locks.get(slot - 1).is_some_and(|lock| lock.points == *points))
-                    .and_then(|old| old.groups.get_mut(slot)?.ribbon.take())
-                    .or_else(|| Some(strand_mesh(points)))
-            };
-            DrawGroup { transforms: Arc::new(transforms), ribbon }
+            let style = slot.checked_sub(1).and_then(|index| styles.get_mut(index)?.take());
+            let ribbon = (slot > 0 && !transforms.is_empty()).then(|| {
+                let points = coat.lock_profile(slot - 1).expect("used strand slot");
+                let cached = old.as_mut().and_then(|old| {
+                    let group = old.groups.get_mut(slot)?;
+                    let same = match (&group.style, &style) {
+                        (Some(a), Some(b)) => a.points == b.points && a.width == b.width,
+                        (None, None) => old.coat.lock_profile(slot - 1) == Some(points),
+                        _ => false,
+                    };
+                    same.then(|| group.ribbon.take()).flatten()
+                });
+                cached.unwrap_or_else(|| style.as_ref().map_or_else(|| strand_mesh(points), styled_ribbon))
+            });
+            DrawGroup { transforms: Arc::new(transforms), ribbon, style }
         })
         .collect();
     DrawCache { coat: Arc::clone(coat), versions, bound, groups, count, generation, roots, tiers }
@@ -257,6 +304,7 @@ pub(crate) struct CombMode {
     target: GroomTarget,
     length: f32,
     lock_point: Option<usize>,
+    style: Option<styles::Draft>,
 }
 
 pub struct CombStroke {
@@ -368,6 +416,7 @@ impl Editor {
             target,
             length,
             lock_point: None,
+            style: None,
         };
         if !target.needs_guides() || coat.groom.is_some() {
             self.fur_comb = Some(mode);
@@ -433,7 +482,9 @@ impl Editor {
         let Some(piece) = self.scene.try_active_mut() else { return };
         let Some(coat) = piece.fur.as_mut().filter(|coat| index < coat.locks.len()) else { return };
         let before = Arc::clone(coat);
-        Arc::make_mut(&mut Arc::make_mut(coat).locks).remove(index);
+        let coat = Arc::make_mut(coat);
+        coat.remove_lock_style(coat.locks[index].anchor);
+        Arc::make_mut(&mut coat.locks).remove(index);
         let piece = piece.id;
         self.fur_comb = None;
         self.history.record("Remove fur lock", Step::Fur { piece, previous: Some(before) });
@@ -508,6 +559,9 @@ impl Editor {
             return None;
         }
         let mode = self.fur_comb.as_ref()?;
+        if mode.style.is_some() {
+            return None;
+        }
         let mut action = match mode.target {
             GroomTarget::Brushes => match (self.brush_kind, self.brush_roles().shift) {
                 (_, true) | (BrushKind::Smooth, _) => GroomAction::Smooth,
@@ -845,6 +899,10 @@ impl Editor {
     }
 
     pub fn bake_fur(&mut self, options: fur_bake::Options) {
+        if self.fur_comb_active() && self.fur_comb.as_ref().is_some_and(|mode| mode.style.is_some()) {
+            self.status = "Apply or cancel the fur effect before Print bake".into();
+            return;
+        }
         self.pointer_up();
         let Some(piece) = self.scene.try_active() else { return };
         let Some(coat) = &piece.fur else { return };
@@ -964,6 +1022,10 @@ fn lock_controls(ui: &mut egui::Ui, ed: &mut Editor, can_groom: bool, active: Op
                         }
                     });
                 if let Some(index) = selected {
+                    if ed.fur_comb.as_ref().is_some_and(|mode| mode.style.is_some()) {
+                        styles::controls(ui, ed, index, &coat);
+                        return;
+                    }
                     let point = ed.fur_comb.as_ref().and_then(|mode| mode.lock_point);
                     ui.horizontal_wrapped(|ui| {
                         if ui.selectable_label(point.is_some(), "Edit points").clicked() {
@@ -991,11 +1053,14 @@ fn lock_controls(ui: &mut egui::Ui, ed: &mut Editor, can_groom: bool, active: Op
                             }
                         });
                     }
+                    styles::controls(ui, ed, index, &coat);
                 }
             });
         }
         if picking {
             ui.small("Set the brush size, then click on the sculpt to collect strands.");
+        } else if ed.fur_comb.as_ref().is_some_and(|mode| mode.style.is_some()) {
+            ui.small("Orbit to inspect the preview.");
         } else if selected.is_some() && ed.fur_comb.as_ref().is_some_and(|mode| mode.lock_point.is_some()) {
             ui.small("Drag a guide point to bend the lock. Drag on the sculpt to lay the whole lock.");
         } else if selected.is_some() {
@@ -1009,6 +1074,9 @@ pub fn overlay(ui: &egui::Ui, ed: &Editor, canvas: egui::Rect) {
         return;
     }
     let Some(mode) = &ed.fur_comb else { return };
+    if mode.style.is_some() {
+        return;
+    }
     let GroomTarget::Lock(index) = mode.target else { return };
     let piece = ed.scene.active();
     let Some(guide) = piece.fur.as_ref().and_then(|coat| coat.lock_guide(&piece.mesh, index)) else { return };
@@ -1262,7 +1330,7 @@ mod tests {
         let settings = Settings { spacing: 0.01, width: 0.001, length: 0.01, ..Settings::for_span(1.0) };
         host.fur = Some(Arc::new(Coat::generate(&host.mesh.to_data(), settings)));
         let mut preview = Preview::default();
-        let full = preview.draws(&[&host]).pop().unwrap();
+        let full = preview.draws(&[&host], None).pop().unwrap();
         let count = full.transforms.len() as u32;
         assert!(count > MIN_PREVIEW_STRANDS);
         for orthographic in [false, true] {
@@ -1277,15 +1345,15 @@ mod tests {
                 assert_eq!(preview.draw_limits(Some(pane), camera, 600.0).next(), Some((full.key, expected)));
             }
         }
-        let next = preview.draws(&[&host]).pop().unwrap();
+        let next = preview.draws(&[&host], None).pop().unwrap();
         assert_eq!(next.generation, full.generation);
         assert!(Arc::ptr_eq(&next.transforms, &full.transforms));
 
         host.mesh.set_hidden(vec![true]);
-        assert!(preview.draws(&[&host]).is_empty());
+        assert!(preview.draws(&[&host], None).is_empty());
         assert!(preview.draw_limits(Some(0), &Camera::default(), 600.0).next().is_none());
         host.mesh.set_hidden(vec![false]);
-        assert_eq!(preview.draws(&[&host])[0].transforms.as_slice(), full.transforms.as_slice());
+        assert_eq!(preview.draws(&[&host], None)[0].transforms.as_slice(), full.transforms.as_slice());
     }
 
     #[test]
@@ -1315,6 +1383,64 @@ mod tests {
     }
 
     #[test]
+    fn twist_and_braid_ribbons_match_picking_and_solid_print_paths() {
+        use oxy_mesh::fur::LockStyle;
+        let mut host = Piece::new("Coat", oxy_mesh::primitives::icosphere(2, 1.0));
+        let settings = Settings { length: 0.6, spacing: 0.06, ..Settings::for_span(2.0) };
+        let mut coat = Coat::generate(&host.mesh.to_data(), settings);
+        let anchors = [Vec3::X, Vec3::new(-0.42, 0.0, 1.0), Vec3::Z, Vec3::new(0.42, 0.0, 1.0)].map(|p| {
+            let point = p.normalize();
+            let hit = RayHit { point, normal: point, t: 1.0, triangle: 0 };
+            let lock = coat.add_lock(&host.mesh, hit, 0.15).unwrap();
+            coat.locks[lock].anchor
+        });
+        let [anchor, a, b, c] = anchors;
+        assert!(coat.move_lock_point(1, 1, Vec2::new(0.38, -0.1)));
+        assert!(coat.set_lock_style(anchor, LockStyle::Twist { anchor, turns: -1.5 }));
+        assert!(coat.set_lock_style(a, LockStyle::Braid { anchors: [a, b, c], spacing: 0.17, tightness: 0.6 }));
+        // Leave just the four anchors visible so density thinning can't hide a missing path.
+        let mut lengths = vec![0.0; coat.roots.len()];
+        for root in anchors {
+            lengths[root as usize] = 0.51;
+        }
+        coat.lengths = Some(lengths.into());
+        host.fur = Some(Arc::new(coat));
+        let coat = host.fur.as_ref().unwrap();
+        let mut preview = Preview::default();
+        let draws = preview.draws(&[&host], None);
+        assert_eq!(draws.len(), 4);
+        let paths = strand_pick::StrandPaths::new(coat, &host.mesh, strand_pick::Target::Lengths);
+        let baked = fur_bake::bake(&host.mesh, coat, fur_bake::Options { diameter: 0.09, resolution: 96 }).unwrap();
+        assert_eq!(baked.tufts, 4);
+        assert!(oxy_topo::check_watertight(&baked.mesh));
+        let styles = coat.style_profiles(&host.mesh);
+        for strand in coat.strands(&host.mesh) {
+            let index = strand.lock.unwrap();
+            let draw = draws.iter().find(|draw| strand_slot(draw.source) == index + 1).unwrap();
+            let ribbon = preview.strand_mut(draw.source).unwrap();
+            let (transform, path) = strand.shape(styles[index].as_ref());
+            // Vertex order can change when the ribbon is packed into mesh chunks.
+            let midpoints: Vec<_> = ribbon
+                .triangles
+                .iter()
+                .flat_map(|tri| {
+                    let [a, b, c] = tri.map(|i| draw.transforms[0].transform_point3(ribbon.positions[i as usize]));
+                    [(a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5]
+                })
+                .collect();
+            for (_, point) in path.samples() {
+                let center = transform.transform_point3(point);
+                assert!(midpoints.iter().any(|p| p.distance(center) < 1e-5));
+                assert!(paths.weights(center, center, 0.001)[strand.root] > 0.99);
+                assert!(
+                    baked.mesh.positions.iter().any(|v| v.distance(center) <= baked.diameter),
+                    "missing tuft near {center:?} on lock {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn viewport_picker_and_print_bake_follow_the_same_bent_strand() {
         let mut host = Piece::new("Coat", oxy_mesh::primitives::icosphere(2, 1.0));
         let settings = Settings { length: 0.6, spacing: 0.16, ..Settings::for_span(2.0) };
@@ -1331,7 +1457,7 @@ mod tests {
         host.fur = Some(Arc::new(coat));
         let coat = host.fur.as_ref().unwrap();
         let mut preview = Preview::default();
-        let draw = preview.draws(&[&host]).pop().unwrap();
+        let draw = preview.draws(&[&host], None).pop().unwrap();
         let ribbon = preview.strand_mut(draw.source).unwrap();
         let paths = strand_pick::StrandPaths::new(coat, &host.mesh, strand_pick::Target::Lengths);
         let baked = fur_bake::bake(&host.mesh, coat, fur_bake::Options { diameter: 0.08, resolution: 64 }).unwrap();
@@ -1361,7 +1487,7 @@ mod tests {
         let members = coat.locks[lock].roots.len();
         host.fur = Some(Arc::new(coat));
         let mut preview = Preview::default();
-        let draws = preview.draws(&[&host]);
+        let draws = preview.draws(&[&host], None);
         assert_eq!(draws.len(), 2);
         assert_eq!(draws[0].transforms.len(), count - members);
         let curved = &draws[1];
@@ -1370,7 +1496,7 @@ mod tests {
         let ribbon = preview.strand_mut(curved.source).unwrap();
         assert!(ribbon.positions.iter().any(|point| point.z == -0.32));
         let topology = ribbon.topology_version();
-        let next = preview.draws(&[&host]);
+        let next = preview.draws(&[&host], None);
         assert!(Arc::ptr_eq(&curved.transforms, &next[1].transforms));
         assert_eq!(preview.strand_mut(curved.source).unwrap().topology_version(), topology);
         let camera = Camera { distance: 40.0, ..Camera::default() };

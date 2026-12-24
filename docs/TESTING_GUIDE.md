@@ -216,6 +216,13 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## Fur Twist and Braid
+
+1. Grow a long coat on a closed sculpt. Create four small nearby locks. Curve a guide, choose **Twist**, change **Turns** and reverse the direction. Cancel and verify that the guide is unchanged. Repeat and apply.
+2. Select a free lock and choose **Braid**. Pick the other two free locks. Adjust spacing and tightness. Check the crossings as you orbit. Apply, undo and redo. Edit and remove the braid from a partner lock, then undo removal.
+3. Check both effects after saving and reopening the project. Remesh, save the paused coat and reopen it. **Rebind coat**, undo and redo. Check the positions of the surviving locks and their settings.
+4. Trim an outer bend beyond the silhouette. Bake for print and compare the winding and crossings with the viewport. Use well separated roots and sufficient resolution to distinguish the thicker tufts.
+
 ## Curved fur guides
 
 1. Grow a long coat, select a lock in **Materials > Fur > Locks** and choose **Edit points**. Orbit until you can see the handles separately. Drag an interior point. Confirm that only the lock bends, with roots attached and trimmed strands still shorter.
