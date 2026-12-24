@@ -20,6 +20,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Changed
 
+- **Subdivision memory.** Duplicate, Undo and background operations can share unchanged subdivision levels. Editing a copy keeps the original geometry, paint and UVs intact.
 - **Progressive preview for dense sculpts** in Preferences > General uses a lower subdivision level during camera movement and restores full detail after you stop. It starts off. Launch with `--profile-navigation` to compare detail reload times in the performance report.
 - **Dense mesh viewport.** Large pieces can span several GPU buffers. The viewport loads the sections needed by both panes and can release off-screen sections as you navigate. Pieces with a single face group use less color memory.
 - **Mesh > Project detail** and **Project onto…** preserve subdivision levels. Coarser levels stay in place and finer levels keep their sculpted detail. Undo restores the whole stack in one step.

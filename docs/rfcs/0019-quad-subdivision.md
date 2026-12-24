@@ -123,3 +123,23 @@ mesh is the same kind of triangle mesh.
 - Converting a piece's existing levels from one kind to the other.
 - Limit-surface evaluation (pushing points to where infinite subdivision
   would put them); levels show the subdivided points, as before.
+
+## Shared subdivision snapshots
+
+Duplicating a piece or starting a background level change can retain a
+snapshot of every level. For both subdivision schemes, share each level's
+positions, displacements, UVs, paint, triangles, polygon data and refinement
+tables through reference-counted buffers. A write detaches only the buffers
+it changes. When syncing the editable mesh, compare positions in level order
+before requesting writable storage. An unchanged save or level switch can
+then keep the existing allocations.
+
+The live mesh remains independently editable. Mirroring a copy changes its
+winding and polygon order without modifying a saved snapshot or a navigation
+preview. Undo continues to charge the logical size of a stack so a later
+edit can detach shared data without invalidating the estimate. File layout
+and subdivision calculations stay the same.
+
+Run `cargo run --release -p oxy-mesh --example multires_timing` to measure
+stack snapshot time separately from building the live mesh and switching
+levels. Compare on the same hardware with the same build profile.
