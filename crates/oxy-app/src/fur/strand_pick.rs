@@ -54,6 +54,7 @@ impl StrandPaths {
             Target::Guides => groom.map_or(0, |groom| groom.guide_roots.len()),
             Target::Lengths => coat.roots.len(),
         };
+        let styles = coat.style_profiles(mesh);
         for strand in coat.strands(mesh) {
             let target = match target {
                 Target::Guides => {
@@ -63,7 +64,8 @@ impl StrandPaths {
                 Target::Lengths => StrandTarget::Root(strand.root),
             };
             let start = points.len();
-            points.extend(strand.points.iter().map(|&point| oxy_mesh::fur::guide_position(strand.transform, point)));
+            let (transform, path) = strand.shape(strand.lock.and_then(|index| styles.get(index)?.as_ref()));
+            points.extend(path.samples().map(|(_, point)| transform.transform_point3(point)));
             let bounds = Aabb::from_points(points[start..].iter().copied());
             paths.push(Path { points: start..points.len(), bounds, target });
         }

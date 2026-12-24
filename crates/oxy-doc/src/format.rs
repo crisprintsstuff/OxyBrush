@@ -57,6 +57,10 @@
 //! - `FLK1` (optional, follows the coat): member roots and guide directions of fur locks.
 //! - `FLK2` (optional, follows `FLK1`): topology and lock count, then anchor,
 //!   point count and height/bend pairs per lock. Zero points use the standard ribbon.
+//! - `FST1` (optional, follows the locks): `topology:u64 count:u32`, then
+//!   `kind:u8` and either `anchor:u32 turns:f32` (0) or
+//!   `anchors:u32*3 spacing:f32 tightness:f32` (1). The sign of turns sets
+//!   twist direction. Older readers keep the editable guides.
 //! - `FTR1` (optional, follows the coat): the topology signature and an edited length per root.
 //! - `FRB1` (optional, follows the coat): the prior surface point, normal,
 //!   and world guide heading of each paused coat root.
@@ -440,6 +444,9 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
                 sections.push((*b"FLK1", encode_fur_locks(coat)));
                 if coat.locks.iter().any(|lock| !lock.points.is_empty()) {
                     sections.push((*b"FLK2", encode_fur_lock_points(coat)));
+                }
+                if !coat.styles.is_empty() {
+                    sections.push((*b"FST1", encode_fur_styles(coat)));
                 }
             }
             if let Some(lengths) = &coat.lengths {
@@ -1299,6 +1306,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let morph = &tag == b"OMPH";
         let boolean = &tag == b"LBOL";
         let fur_lock_points = &tag == b"FLK2";
+        let fur_styles = &tag == b"FST1";
         let fur_locks = &tag == b"FLK1";
         let fur_colors = &tag == b"FCL1";
         let fur_gradient = &tag == b"FCG1";
@@ -1313,6 +1321,7 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
             || fur_gradient
             || fur_locks
             || fur_lock_points
+            || fur_styles
             || camera_lights
             || boolean
             || viewport
@@ -1336,6 +1345,16 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         if fur_lock_points
             && (raw_len > MAX_FUR_LOCK_POINT_BYTES
                 || !scene.pieces.last().and_then(|p| p.fur.as_ref()).is_some_and(|coat| !coat.locks.is_empty()))
+        {
+            continue;
+        }
+        if fur_styles
+            && (raw_len > MAX_FUR_STYLE_BYTES
+                || !scene
+                    .pieces
+                    .last()
+                    .and_then(|p| p.fur.as_ref())
+                    .is_some_and(|coat| !coat.locks.is_empty() && coat.styles.is_empty()))
         {
             continue;
         }
@@ -1713,6 +1732,13 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
                     && let Some(locks) = decode_fur_lock_points(&raw, coat)
                 {
                     std::sync::Arc::make_mut(coat).locks = locks.into();
+                }
+            }
+            b"FST1" => {
+                if let Some(coat) = scene.pieces.last_mut().and_then(|piece| piece.fur.as_mut())
+                    && let Some(styles) = decode_fur_styles(&raw, coat)
+                {
+                    std::sync::Arc::make_mut(coat).styles = styles.into();
                 }
             }
             b"FCL1" => {
@@ -2621,6 +2647,7 @@ fn decode_fur(raw: &[u8], max_roots: usize) -> Result<oxy_mesh::fur::Coat> {
         roots: roots.into(),
         groom: None,
         locks: Default::default(),
+        styles: Default::default(),
         lengths: None,
         rebind_source: None,
     })
@@ -2705,6 +2732,55 @@ fn decode_fur_lock_points(raw: &[u8], coat: &oxy_mesh::fur::Coat) -> Option<Vec<
         lock.points = points;
     }
     (r.remaining() == 0).then_some(locks)
+}
+
+const MAX_FUR_STYLE_BYTES: u64 = (12 + 21 * oxy_mesh::fur::MAX_LOCKS) as u64;
+
+fn encode_fur_styles(coat: &oxy_mesh::fur::Coat) -> Vec<u8> {
+    use oxy_mesh::fur::LockStyle;
+    let mut raw = coat.topology.to_le_bytes().to_vec();
+    raw.extend((coat.styles.len() as u32).to_le_bytes());
+    for style in &*coat.styles {
+        match *style {
+            LockStyle::Twist { anchor, turns } => {
+                raw.push(0);
+                raw.extend(anchor.to_le_bytes());
+                raw.extend(turns.to_le_bytes());
+            }
+            LockStyle::Braid { anchors, spacing, tightness } => {
+                raw.push(1);
+                for anchor in anchors {
+                    raw.extend(anchor.to_le_bytes());
+                }
+                raw.extend(spacing.to_le_bytes());
+                raw.extend(tightness.to_le_bytes());
+            }
+        }
+    }
+    raw
+}
+
+fn decode_fur_styles(raw: &[u8], coat: &oxy_mesh::fur::Coat) -> Option<Vec<oxy_mesh::fur::LockStyle>> {
+    use oxy_mesh::fur::{LockStyle, MAX_LOCKS, valid_styles};
+    let mut r = Reader { data: raw, pos: 0 };
+    let topology = r.u64().ok()?;
+    let count = r.u32().ok()? as usize;
+    if topology != coat.topology || count > MAX_LOCKS || count > coat.locks.len() {
+        return None;
+    }
+    let mut styles = Vec::with_capacity(count);
+    for _ in 0..count {
+        styles.push(match r.u8().ok()? {
+            0 => LockStyle::Twist { anchor: r.u32().ok()?, turns: r.f32().ok()? },
+            1 => LockStyle::Braid {
+                anchors: [r.u32().ok()?, r.u32().ok()?, r.u32().ok()?],
+                spacing: r.f32().ok()?,
+                tightness: r.f32().ok()?,
+            },
+            _ => return None,
+        });
+    }
+    (r.remaining() == 0 && valid_styles(&styles, &coat.locks)).then_some(styles)
 }
 
 fn decode_fur_lengths(raw: &[u8], coat: &oxy_mesh::fur::Coat) -> Result<Vec<f32>> {
@@ -3452,6 +3528,38 @@ pub fn load(path: &Path) -> Result<SceneData> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fur_effects_save_curves_and_skip_damaged_effects() {
+        use oxy_mesh::fur::{Coat, Lock, LockStyle, Settings};
+        let mut scene = sample();
+        let mut coat = Coat::generate(&scene.pieces[0].mesh, Settings::for_span(2.0));
+        assert!(coat.roots.len() >= 4);
+        coat.locks = (0..4)
+            .map(|anchor| Lock {
+                anchor,
+                roots: [anchor].into(),
+                direction: Vec2::ZERO,
+                rebind_heading: Vec3::ZERO,
+                points: vec![Vec2::ZERO, Vec2::new(0.4, 0.17), Vec2::new(1.0, 0.3)],
+            })
+            .collect::<Vec<_>>()
+            .into();
+        assert!(coat.set_lock_style(0, LockStyle::Twist { anchor: 0, turns: -1.5 }));
+        assert!(coat.set_lock_style(1, LockStyle::Braid { anchors: [1, 2, 3], spacing: 0.21, tightness: 0.42 }));
+        scene.pieces[0].fur = Some(coat.clone().into());
+        let mut bytes = encode(&scene);
+        assert_eq!(decode(&bytes).unwrap().pieces[0].fur.as_deref(), Some(&coat));
+        let tag = bytes.windows(4).position(|w| w == b"FST1").unwrap();
+        bytes[tag + 20] ^= 1;
+        let fallback = decode(&bytes).unwrap();
+        let fallback = fallback.pieces[0].fur.as_ref().unwrap();
+        assert_eq!(fallback.locks, coat.locks);
+        assert!(fallback.styles.is_empty());
+        let mut raw = encode_fur_styles(&coat);
+        raw[26..30].copy_from_slice(&1_u32.to_le_bytes());
+        assert!(decode_fur_styles(&raw, &coat).is_none());
+    }
+
     #[test]
     fn camera_setup_round_trips_and_a_damaged_camera_section_leaves_the_sculpt_readable() {
         use crate::cameras::Shot;

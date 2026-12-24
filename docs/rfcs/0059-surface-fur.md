@@ -1,6 +1,6 @@
 # RFC 0059 — Surface fur
 
-- **Status:** Viewport coats, editable locks, guide combing, Grab/Smooth/Pinch grooming, local strand length edits, adaptive preview density, rebinding, and print baking implemented
+- **Status:** Viewport coats, editable locks, Twist and Braid, guide combing, Grab/Smooth/Pinch grooming, local strand length edits, adaptive preview density, rebinding, and print baking implemented
 - **Scope:** Short groomable coats on sculpt pieces.
 
 ## Workflow
@@ -131,6 +131,29 @@ points. The reader checks the topology signature, lock count, anchors and
 point ranges before applying the profiles. Missing or damaged points leave
 the original locks and directions available. Rebinding transfers profiles
 with surviving locks.
+
+## Twist and Braid
+
+Select one lock and choose **Twist** to wind its strands around its editable
+guide. Set 0.25 to 3 turns and choose the winding direction. For **Braid**,
+choose two other free locks. Their anchors must be visible and within 2.5
+coat lengths of one another. The first guide sets the path. The three bundles
+alternate over and under. Adjust **Crossing spacing** as a fraction of coat
+length and **Tightness** to change how far the bundles spread.
+
+Each lock participates in at most one effect. **Apply** records one undo
+step. **Cancel** discards the preview. Save and autosave use the applied
+coat. Edit or remove an effect from any participating lock. Removing an
+effect leaves the editable guides in place. Removing a participating lock
+also removes the effect.
+
+Viewport ribbons, off-surface picking and print tufts use the same sampled
+paths, anchored at each strand root and scaled with its trim. Apply or cancel
+before baking. Tuft spacing, diameter and voxel resolution can merge fine
+crossings. Projects store applied effects separately in the optional `FST1`
+section using the lock anchors. Readers without effect support can still
+load the original guides. Rebinding remaps the anchors and retains an
+effect when all its locks survive.
 
 ## Preview density
 

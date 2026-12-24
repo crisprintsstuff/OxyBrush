@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Fur Twist and Braid.** Wind one lock around its guide or interleave three nearby locks. Preview the effect, apply it in one undo step and reopen it later. Print bake follows the same strand paths.
 - **Curved fur guides.** Select a lock and use **Edit points** to bend its strands, insert points or remove interior points. The viewport and print bake follow the same curves. Undo, Redo and project saves preserve the edits.
 - **Editable fur locks.** Collect a patch of strands in **Materials > Fur > Locks**, drag to groom them together, and remove the lock to reveal the underlying groom. Projects keep lock membership and direction through save, reopen and rebinding.
 - **Fur grooming.** Comb, Grab, Smooth, Pinch, Scissors, Razor and Extend now reach strands beyond the sculpt’s silhouette. Drag in empty space away from the coat to orbit.
