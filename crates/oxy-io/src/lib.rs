@@ -17,6 +17,8 @@ use std::path::Path;
 
 pub mod alpha_png;
 pub mod bridge;
+pub mod extrusion;
+mod extrusion_profile;
 mod fbx_import;
 mod gltf;
 mod gltf_import;
