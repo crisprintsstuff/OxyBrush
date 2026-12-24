@@ -10,6 +10,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 - **Stroke > Mode > Space** fills fast sweeps with spaced dabs, including after pen-up. Freehand spreads its available dabs across fast moves to keep up with the pointer. Both preserve sampled pressure and commit one undo step.
 - **Atelier** is an optional theme with workspace tabs, contextual tools, command search and a tabbed brush inspector. Choose it under Preferences > Appearance > Themes. Existing preferences and the Graphite default stay in place.
 - **Mesh > Subdivide and project…** adds one to five finer levels and fits each to the source surface. Check the triangle count, protect areas with a mask and optionally transfer vertex color. Undo restores the previous stack in one step.
+- **Find command** searches built-in menu paths as well as command names. Results show the menu location beneath the command and leave room for the current shortcut.
 - **Help > Copy performance report** copies local scene, brush, GPU and memory diagnostics. Launch with `--profile-navigation` to include navigation frame timings.
 - **Brush > Reset** restores the current brush or, after confirmation, all brushes across open projects. Saved presets, favorites and pen calibration are kept.
 - **Alpha > Mid Value** sets a neutral gray so Draw and Inflate can raise and carve with the same stamp. Presets and editable strokes remember the value.

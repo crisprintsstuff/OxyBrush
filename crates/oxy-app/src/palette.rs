@@ -28,11 +28,12 @@ pub struct Palette {
     pub mode: PaletteMode,
     pub query: String,
     pub selected: usize,
+    first_frame: bool,
 }
 
 impl Palette {
     pub fn new(mode: PaletteMode) -> Self {
-        Self { mode, query: String::new(), selected: 0 }
+        Self { mode, query: String::new(), selected: 0, first_frame: true }
     }
 }
 
@@ -55,6 +56,8 @@ pub struct Entry {
     pub label: String,
     /// Shortcut or short explanation, shown dimmed on the right.
     pub detail: String,
+    /// First built-in menu location, when available.
+    pub menu_path: Option<String>,
     /// Extra words that should match but aren't shown.
     pub keywords: &'static str,
     /// Hover text: what it does, and the shortcut when it has one.
@@ -68,13 +71,13 @@ pub struct Entry {
 fn cmd(ed: &Editor, id: Cmd, keywords: &'static str, f: fn(&mut Editor)) -> Entry {
     let detail = id.shortcut_in(&ed.keymap);
     let tooltip = id.tip_in(&ed.keymap);
-    Entry { label: id.label().into(), detail, keywords, tooltip, act: Act::Run(f), cmd: Some(id) }
+    Entry { label: id.label().into(), detail, menu_path: None, keywords, tooltip, act: Act::Run(f), cmd: Some(id) }
 }
 
 fn ui_cmd(ed: &Editor, id: Cmd, keywords: &'static str, a: UiAction) -> Entry {
     let detail = id.shortcut_in(&ed.keymap);
     let tooltip = id.tip_in(&ed.keymap);
-    Entry { label: id.label().into(), detail, keywords, tooltip, act: Act::Ui(a), cmd: Some(id) }
+    Entry { label: id.label().into(), detail, menu_path: None, keywords, tooltip, act: Act::Ui(a), cmd: Some(id) }
 }
 
 /// Every command the palette offers (menus have the same actions).
@@ -437,6 +440,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Atelier".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -450,6 +454,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Sculptor".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -463,6 +468,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Studio".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -476,6 +482,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Graphite".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -489,6 +496,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Matte".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -502,6 +510,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Midnight".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -515,6 +524,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Charcoal".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -528,6 +538,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Slate".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -541,6 +552,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Warm Umber".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -554,6 +566,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = false;
                 e.status = "Theme: Studio Light".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -567,6 +580,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.high_contrast = true;
                 e.status = "Theme: High Contrast".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -578,6 +592,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.accent = crate::settings::AccentPreset::Terracotta;
                 e.status = "Accent: Terracotta".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -589,6 +604,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.accent = crate::settings::AccentPreset::Tangerine;
                 e.status = "Accent: Tangerine".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -600,6 +616,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.accent = crate::settings::AccentPreset::Cyan;
                 e.status = "Accent: Cyan".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -611,6 +628,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.accent = crate::settings::AccentPreset::Emerald;
                 e.status = "Accent: Emerald".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -622,6 +640,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.accent = crate::settings::AccentPreset::Amber;
                 e.status = "Accent: Amber".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -633,6 +652,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.accent = crate::settings::AccentPreset::Crimson;
                 e.status = "Accent: Crimson".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         Entry {
@@ -644,6 +664,7 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
                 e.accent = crate::settings::AccentPreset::Violet;
                 e.status = "Accent: Violet".into();
             }),
+            menu_path: None,
             cmd: None,
         },
         cmd(ed, Cmd::CheckUpdates, "help version", |e| {
@@ -712,6 +733,7 @@ fn brush_entries(ed: &Editor, prefix: &str) -> Vec<Entry> {
             keywords: widgets::brush_description(k),
             tooltip: crate::tips::brush_tip(k, ed.number_key(k).as_deref()),
             act: Act::Brush(k),
+            menu_path: None,
             cmd: None,
         })
         .collect()
@@ -729,6 +751,7 @@ fn preset_entries(ed: &Editor) -> Vec<Entry> {
             keywords: "preset brush favourite favorite saved",
             tooltip: format!("Apply the saved “{name}” brush preset ({}).", kind.label()),
             act: Act::Preset(name),
+            menu_path: None,
             cmd: None,
         })
         .collect()
@@ -744,6 +767,10 @@ pub fn entries(ed: &Editor, mode: PaletteMode) -> Vec<Entry> {
         }
         PaletteMode::Everything => {
             let mut v = commands(ed);
+            let mut paths = crate::menu_model::command_paths(ed);
+            for entry in &mut v {
+                entry.menu_path = entry.cmd.and_then(|id| paths.remove(&id));
+            }
             v.extend(brush_entries(ed, "Brush: "));
             v.extend(preset_entries(ed));
             v.extend(ed.recent_files.iter().map(|p| Entry {
@@ -755,6 +782,7 @@ pub fn entries(ed: &Editor, mode: PaletteMode) -> Vec<Entry> {
                 keywords: "file",
                 tooltip: crate::tips::recent_tip(p),
                 act: Act::Recent(p.clone()),
+                menu_path: None,
                 cmd: None,
             }));
             for (i, p) in ed.wasm_plugins.iter().enumerate() {
@@ -770,6 +798,7 @@ pub fn entries(ed: &Editor, mode: PaletteMode) -> Vec<Entry> {
                             p.description.clone()
                         },
                         act: Act::Plugin(i, k),
+                        menu_path: None,
                         cmd: None,
                     });
                 }
@@ -780,6 +809,7 @@ pub fn entries(ed: &Editor, mode: PaletteMode) -> Vec<Entry> {
                 keywords: t.keywords,
                 tooltip: format!("Open the guide topic “{}”.", t.title),
                 act: Act::Guide(i),
+                menu_path: None,
                 cmd: None,
             }));
             v
@@ -821,16 +851,18 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
 }
 
 /// Entries matching `query`, best first. The label counts fully; hidden
-/// keywords count as a weaker fallback.
+/// keywords and menu paths are weaker matches.
 pub fn ranked(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     if query.trim().is_empty() {
         return entries;
     }
+    let path_query = query.replace(['>', '›'], " ");
     let mut scored: Vec<(i32, usize, Entry)> = entries
         .into_iter()
         .enumerate()
         .filter_map(|(i, e)| {
             let s = fuzzy_score(query, &e.label)
+                .or_else(|| e.menu_path.as_deref().is_some_and(|path| words_match(&path_query, path)).then_some(-900))
                 .or_else(|| words_match(query, e.keywords).then_some(-1000))
                 .or_else(|| words_match(query, &e.label).then_some(-1100))?;
             Some((s, i, e))
@@ -884,7 +916,6 @@ pub fn run(ed: &mut Editor, act: Act) -> Option<UiAction> {
 /// Draw the palette if it is open.
 pub fn window(ctx: &egui::Context, ed: &mut Editor) -> Option<UiAction> {
     let mut p = ed.palette.take()?;
-    let list = ranked(entries(ed, p.mode), &p.query);
     let (down, up, enter, esc) = ctx.input(|i| {
         (
             i.key_pressed(egui::Key::ArrowDown),
@@ -893,101 +924,131 @@ pub fn window(ctx: &egui::Context, ed: &mut Editor) -> Option<UiAction> {
             i.key_pressed(egui::Key::Escape),
         )
     });
-    if down {
-        p.selected = (p.selected + 1).min(list.len().saturating_sub(1));
+    if esc {
+        return None;
     }
-    if up {
-        p.selected = p.selected.saturating_sub(1);
-    }
-    p.selected = p.selected.min(list.len().saturating_sub(1));
-    let mut chosen = enter.then(|| list.get(p.selected).cloned()).flatten();
-    let mut keep_open = !esc && chosen.is_none();
+    let mut chosen = None;
 
     let (title, hint) = match p.mode {
-        PaletteMode::Everything => ("Commands", "Type a command, brush, file or guide topic…"),
+        PaletteMode::Everything => ("Commands", "Type a command, menu path, brush, file or guide topic…"),
         PaletteMode::Brushes => ("Brushes", "Type a brush name…"),
     };
-    let width = 460.0_f32.min(ctx.content_rect().width() - 32.0);
-    egui::Window::new(title)
+    let screen = ctx.content_rect();
+    let width = 460.0_f32.min(screen.width() - 32.0);
+    let frame = egui::Frame::window(&ctx.global_style());
+    let window = egui::Window::new(title)
+        .frame(frame)
         .id(egui::Id::unique("command_palette"))
+        // Keep the first result clickable where the viewport brush sliders overlap it.
+        .order(egui::Order::Foreground)
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
-        .fixed_size(egui::vec2(width, 0.0))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0))
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong());
-                ui.label(RichText::new("Up/Down move · Enter choose · Esc close").weak().small());
-            });
-            let before = p.query.clone();
-            let r = crate::tips::hover(
-                ui.add(egui::TextEdit::singleline(&mut p.query).hint_text(hint).desired_width(f32::INFINITY)),
-                crate::tips::plain::PALETTE_SEARCH,
-            );
-            r.request_focus();
-            // The Space that opened the brush picker must not land in the field.
-            if p.query.starts_with(' ') {
-                p.query = p.query.trim_start().to_owned();
-            }
-            if p.query != before {
-                p.selected = 0;
-            }
-            ui.add_space(4.0);
-            if list.is_empty() {
-                ui.label(RichText::new("Nothing matches").weak());
-            }
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                for (i, e) in list.iter().enumerate() {
-                    if entry_row(ui, e, i == p.selected).clicked() {
-                        chosen = Some(e.clone());
-                    }
-                }
-            });
+        .fixed_size(egui::vec2(width, 0.0));
+    let window = window.anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0));
+    window.show(ctx, |ui| {
+        let available_height = screen.bottom() - ui.next_widget_position().y - frame.total_margin().bottom;
+        ui.set_max_height(available_height.max(0.0));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).strong());
+            ui.label(RichText::new("Up/Down move · Enter choose · Esc close").weak().small());
         });
-    if chosen.is_some() {
-        keep_open = false;
-    }
-    if keep_open {
+        let before = p.query.clone();
+        let r = crate::tips::hover(
+            ui.add(egui::TextEdit::singleline(&mut p.query).hint_text(hint).desired_width(f32::INFINITY)),
+            crate::tips::plain::PALETTE_SEARCH,
+        );
+        r.request_focus();
+        // The Space that opened the brush picker must not land in the field.
+        if p.query.starts_with(' ') {
+            p.query = p.query.trim_start().to_owned();
+        }
+        let query_changed = p.query != before;
+        if query_changed {
+            p.selected = 0;
+        }
+        let list = ranked(entries(ed, p.mode), &p.query);
+        if down {
+            p.selected = p.selected.saturating_add(1);
+        }
+        if up {
+            p.selected = p.selected.saturating_sub(1);
+        }
+        p.selected = p.selected.min(list.len().saturating_sub(1));
+        if enter {
+            chosen = list.get(p.selected).cloned();
+        }
+        ui.add_space(4.0);
+        if list.is_empty() {
+            ui.label(RichText::new("Nothing matches").weak());
+        }
+        let first_frame = std::mem::take(&mut p.first_frame);
+        let reveal_selection = first_frame || query_changed || up || down;
+        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            for (i, e) in list.iter().enumerate() {
+                let selected = i == p.selected;
+                let row = entry_row(ui, e, selected);
+                if selected && reveal_selection {
+                    row.scroll_to_me(None);
+                }
+                if row.clicked() {
+                    chosen = Some(e.clone());
+                }
+            }
+        });
+    });
+    if chosen.is_none() {
         ed.palette = Some(p);
     }
     chosen.and_then(|e| run(ed, e.act))
 }
 
 fn entry_row(ui: &mut Ui, e: &Entry, selected: bool) -> egui::Response {
-    let h = 26.0;
+    let h = if e.menu_path.is_some() { 42.0 } else { 26.0 };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
+    let accessible_label = e.menu_path.as_ref().map_or_else(|| e.label.clone(), |path| format!("{}, {path}", e.label));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, accessible_label.as_str()));
+    if !ui.is_rect_visible(rect) {
+        return r;
+    }
+
     let v = ui.visuals();
+    let painter = ui.painter().with_clip_rect(rect);
     if selected || r.hovered() {
-        ui.painter().rect_filled(
+        painter.rect_filled(
             rect,
             crate::widgets::rounding(4.0),
             if selected { v.selection.bg_fill } else { v.widgets.hovered.bg_fill },
         );
     }
-    if selected {
-        r.scroll_to_me(None);
+    let text_color = v.text_color();
+    let secondary_color = if selected { text_color.gamma_multiply(0.85) } else { v.weak_text_color() };
+    let title_font = egui::TextStyle::Body.resolve(ui.style());
+    let small_font = egui::TextStyle::Small.resolve(ui.style());
+    let left = rect.left() + 8.0;
+    let right = rect.right() - 8.0;
+    let title_y = if e.menu_path.is_some() { rect.top() + 12.0 } else { rect.center().y };
+    let title_right = if e.detail.is_empty() {
+        right
+    } else {
+        let detail = painter.layout_no_wrap(e.detail.clone(), small_font.clone(), secondary_color);
+        let x = right - detail.size().x;
+        painter.galley(egui::pos2(x, title_y - detail.size().y * 0.5), detail, secondary_color);
+        x - 8.0
+    };
+    let draw_line = |text: &str, font_id, color, y, max_width: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font_id, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(0.0));
+        let galley = painter.layout_job(job);
+        painter.galley(egui::pos2(left, y - galley.size().y * 0.5), galley, color);
+    };
+    draw_line(&e.label, title_font, text_color, title_y, title_right - left);
+    if let Some(path) = &e.menu_path {
+        draw_line(path, small_font, secondary_color, rect.top() + 30.0, right - left);
+        crate::tips::hover(r, format!("{path}\n\n{}", e.tooltip))
+    } else {
+        crate::tips::hover(r, e.tooltip.clone())
     }
-    let text_color = if selected { v.selection.stroke.color } else { v.text_color() };
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    ui.painter().text(
-        rect.left_center() + egui::vec2(8.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        &e.label,
-        font.clone(),
-        text_color,
-    );
-    let r = crate::tips::hover(r, e.tooltip.clone());
-    if !e.detail.is_empty() {
-        ui.painter().text(
-            rect.right_center() - egui::vec2(8.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            &e.detail,
-            egui::TextStyle::Small.resolve(ui.style()),
-            v.weak_text_color(),
-        );
-    }
-    r
 }
 
 #[cfg(test)]
@@ -1045,6 +1106,32 @@ mod tests {
         assert_eq!(result.cmd, Some(Cmd::RadialSymmetry));
         assert!(run(&mut ed, result.act).is_none());
         assert!(ed.show_symmetry);
+    }
+
+    #[test]
+    fn menu_search_uses_stable_paths_and_the_current_shortcut() {
+        use crate::keymap::{Chord, CommandId};
+        let mut ed = Editor::for_tests();
+        let bound = Chord::parse("ctrl+shift+o").unwrap();
+        ed.keymap.set_chord(CommandId::Orthographic, Some(0), bound);
+        let all = entries(&ed, PaletteMode::Everything);
+        for (query, id, path) in [
+            ("mesh > split masked", Cmd::SplitMasked, "Mesh › Split masked"),
+            ("mesh close holes", Cmd::CloseHoles, "Mesh › Close holes"),
+            ("view › camera › front", Cmd::Front, "View › Camera › Front"),
+            ("help copy perf", Cmd::CopyPerformanceReport, "Help › Copy performance report"),
+        ] {
+            let result = ranked(all.clone(), query).remove(0);
+            assert_eq!(result.cmd, Some(id));
+            assert_eq!(result.menu_path.as_deref(), Some(path));
+        }
+        let ortho = ranked(all, "view>camera>ortho").remove(0);
+        assert_eq!(ortho.cmd, Some(Cmd::Ortho));
+        assert_eq!(ortho.detail, bound.label());
+        let before = ed.camera.orthographic;
+        assert!(run(&mut ed, ortho.act).is_none());
+        assert_ne!(ed.camera.orthographic, before);
+        assert!(entries(&ed, PaletteMode::Brushes).iter().all(|entry| entry.menu_path.is_none()));
     }
 
     #[test]

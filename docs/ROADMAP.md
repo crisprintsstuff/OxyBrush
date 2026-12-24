@@ -32,6 +32,7 @@
 
 | | |
 |---|---|
+| **Find command** | ✅ [Menu path search](TESTING_GUIDE.md#find-command) shows the first built-in location and current shortcut. Updated 2026-12-24. |
 | **Brush defaults** | [RFC 0049](rfcs/0049-custom-brush-shelves.md#brush-defaults) restores one brush or all brushes from the Brush panel and Find Command. |
 | **Performance report** | [Reporting guide](TESTING_GUIDE.md#4-reporting) covers local diagnostics and optional navigation timing. Updated 2026-12-23. |
 | **Viewport Measure** | [RFC 0080](rfcs/0080-viewport-measure.md) adds distance and angle readings, vertex snapping and overlays in both split panes. |

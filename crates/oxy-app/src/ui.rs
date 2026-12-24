@@ -12207,6 +12207,28 @@ mod tests {
     }
 
     #[test]
+    fn atelier_command_search_shows_and_runs_a_nested_menu_result() {
+        use crate::palette::{Palette, PaletteMode};
+
+        let mut ed = Editor::for_tests();
+        ed.theme = ThemePreset::Atelier;
+        ed.show_welcome = false;
+        let ctx = egui::Context::default();
+        test_apply_theme(&ctx, false, 1.0, ed.layout);
+        let mut palette = Palette::new(PaletteMode::Everything);
+        palette.query = "view > camera > ortho".into();
+        ed.palette = Some(palette);
+
+        let result = widgets_labelled(&mut ed, &ctx, "Toggle orthographic, View › Camera › Orthographic");
+        assert_eq!(result.len(), 1);
+        assert!(result[0].height() >= 40.0);
+        let before = ed.camera.orthographic;
+        click_at(&mut ed, &ctx, result[0].center());
+        assert!(ed.palette.is_none());
+        assert_ne!(ed.camera.orthographic, before);
+    }
+
+    #[test]
     fn atelier_draws_on_small_windows_and_in_every_layout() {
         let mut ed = Editor::default();
         ed.show_welcome = false;

@@ -1043,7 +1043,8 @@ pub mod plain {
     pub const SHOW_AT_STARTUP: &str = "Show this window every time OxyBrush starts.";
     pub const GUIDE_SEARCH: &str = "Find a topic. Words can be in the title or the text.";
     pub const GUIDE_TOPIC: &str = "Show this topic.";
-    pub const PALETTE_SEARCH: &str = "Type part of a command, brush, file or topic. Enter runs it.";
+    pub const PALETTE_SEARCH: &str =
+        "Search by command, menu path, brush, file or topic. Press Enter to run the selected result.";
     pub const UPDATE_BUTTON: &str = "Open the update details.";
     pub const FALLOFF: &str = "How the effect fades from the center of the brush to its edge.";
     pub const FOCAL_SHIFT: &str = "Moves the middle of the falloff. Left keeps more of the brush at full strength (firmer); right fades sooner (softer). The inner ring of the cursor follows it.";
