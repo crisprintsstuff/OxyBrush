@@ -1,7 +1,9 @@
 //! Window, GPU and event-loop glue.
 
-use crate::editor::{Editor, ExportFormat, Modifiers, PointerButton};
+use crate::editor::{Editor, ExportFormat, Modifiers, NavigationInput, PointerButton};
 use crate::keymap::{self, Chord, CommandEffect, CommandId, KeyId};
+use crate::navigation_preview::{self, Frame as NavigationFrame};
+use crate::navigation_timing;
 use crate::ui::{self, UiAction};
 use glam::Vec2;
 use oxy_render::{MatcapPreset, ViewportRenderer};
@@ -23,6 +25,7 @@ struct Gfx {
     config: wgpu::SurfaceConfiguration,
     view_format: wgpu::TextureFormat,
     viewport: ViewportRenderer,
+    navigation_preview: navigation_preview::Preview,
     egui_renderer: egui_wgpu::Renderer,
     egui_state: egui_winit::State,
 }
@@ -30,7 +33,6 @@ struct Gfx {
 /// Options for automated runs (CI screenshots, demos).
 #[derive(Default)]
 pub struct AutoRun {
-    pub profile_navigation: bool,
     /// Write a PNG of the window to this path, then exit.
     pub screenshot: Option<PathBuf>,
     /// Perform a few scripted strokes first.
@@ -41,6 +43,8 @@ pub struct AutoRun {
     pub overrides: Vec<String>,
     /// Open the keymap editor on startup. `Some` selects that navigation preset.
     pub open_keymap: Option<crate::keymap::Preset>,
+    /// Capture desktop navigation timings for the local performance report.
+    pub profile_navigation: bool,
 }
 
 type AppliedThemeKey = (
@@ -651,7 +655,8 @@ impl App {
         };
         surface.configure(&device, &config);
 
-        let viewport = ViewportRenderer::new(&device, &queue, view_format);
+        let mut viewport = ViewportRenderer::new(&device, &queue, view_format);
+        viewport.set_page_upload_profiling(self.navigation_timing.is_some());
         log::info!("exact face-group colors: {}", viewport.exact_face_colors());
         self.editor.system_info.exact_face_colors = Some(viewport.exact_face_colors());
         // egui does its own gamma handling and prefers a non-sRGB target.
@@ -668,8 +673,18 @@ impl App {
             None,
             Some(device.limits().max_texture_dimension_2d as usize),
         );
-        self.gfx =
-            Some(Gfx { window, surface, device, queue, config, view_format, viewport, egui_renderer, egui_state });
+        self.gfx = Some(Gfx {
+            window,
+            surface,
+            device,
+            queue,
+            config,
+            view_format,
+            viewport,
+            navigation_preview: navigation_preview::Preview::default(),
+            egui_renderer,
+            egui_state,
+        });
         Ok(())
     }
 
@@ -921,12 +936,14 @@ impl App {
         };
         let proxy_id = |id: u64| id | PROXY_FLAG;
         let kept_proxies: Vec<u64> = ed.documents[ed.active_document].proxies.keys().map(|&id| proxy_id(id)).collect();
+        let keep_navigation_preview = ed.progressive_viewport && g.navigation_preview.mesh().is_some();
         g.viewport.retain(|id| {
             ids.contains(&id)
                 || sources.contains(&id)
                 || (previewing && !single_mix && id == PREVIEW_ID)
                 || (morph_pair.is_some() && id == MIX_ID)
                 || (compare.is_some() && ed.scene.get(id).is_some())
+                || (keep_navigation_preview && id == navigation_preview::DRAW_ID)
                 || kept_proxies.contains(&id)
                 || crate::fur::strand_host(id).is_some_and(|host| ed.scene.get(host).is_some_and(|p| p.fur.is_some()))
         });
@@ -1057,6 +1074,69 @@ impl App {
                 frustums.push(crate::shot_camera::raster_camera(shot).view_projection(aspect));
             }
         }
+        let eligible_navigation_piece = if (ed.progressive_viewport || self.navigation_timing.is_some())
+            && compare.is_none()
+            && !previewing
+            && !ed.job_blocks_active()
+            && morph_pair.is_none()
+            && shot.is_none()
+            && pane_rects.len() == 1
+            && !needs_shadow_casters
+            && !ed.view.xray
+            && !ed.view.show_groups
+            && !all_wires
+            && retopo_piece.is_none()
+        {
+            ed.scene.try_active().filter(|p| {
+                shown(p)
+                    && p.multires.as_ref().is_some_and(|stack| stack.is_bound_to(&p.mesh))
+                    && p.fur.is_none()
+                    && p.instancers.is_empty()
+                    && !p.mesh.any_hidden()
+                    && Some(p.id) != poly_wire
+                    && !glass.contains_key(&p.id)
+                    && !sources.contains(&p.id)
+                    && ViewportRenderer::needs_viewport_pages(&g.device, &p.mesh)
+            })
+        } else {
+            None
+        };
+        let navigation_input = if eligible_navigation_piece.is_some()
+            && self.screenshot_request.is_none()
+            && self.auto.screenshot.is_none()
+        {
+            ed.navigation_preview_input()
+        } else {
+            NavigationInput::Interrupted
+        };
+        let recording_navigation = self.navigation_timing.as_mut().is_some_and(|timing| {
+            let view = eligible_navigation_piece
+                .filter(|_| navigation_input != NavigationInput::Interrupted && ed.job.is_none())
+                .map(|piece| navigation_timing::View {
+                    mesh: navigation_preview::Revision::of(ed.id, piece),
+                    camera: pane_cams[0],
+                    rect: ed.canvas,
+                    preview_enabled: ed.progressive_viewport,
+                });
+            timing.dense.observe(view, now)
+        });
+        let mut navigation_stages = navigation_timing::Stages::default();
+        let navigation_piece = eligible_navigation_piece.filter(|_| ed.progressive_viewport);
+        let navigation_id = navigation_piece.map(|p| p.id);
+        let preview_input = if navigation_piece.is_some() { navigation_input } else { NavigationInput::Interrupted };
+        g.navigation_preview.update(
+            &self.egui_ctx,
+            ed.id,
+            navigation_piece,
+            preview_input == NavigationInput::Idle && ed.job.is_none(),
+        );
+        let (navigation_frame, mut navigation_repaint) =
+            g.navigation_preview.frame(pane_cams[0], ed.canvas, preview_input, now);
+        if preview_input != NavigationInput::Interrupted
+            && let Some(mesh) = g.navigation_preview.mesh()
+        {
+            g.viewport.sync(&g.device, &g.queue, navigation_preview::DRAW_ID, mesh, hard_edge_angle, false);
+        }
         for p in ed.scene.pieces.iter_mut() {
             if !shown(p) && !sources.contains(&p.id) {
                 continue;
@@ -1070,13 +1150,42 @@ impl App {
             } else {
                 frustums.as_slice()
             };
-            g.viewport.sync_view(
-                &g.device,
-                &g.queue,
-                p.id,
-                &mut p.mesh,
-                oxy_render::MeshView { split_angle_deg: hard_edge_angle, wireframe: piece_wire, frustums: mesh_views },
-            );
+            let view =
+                oxy_render::MeshView { split_angle_deg: hard_edge_angle, wireframe: piece_wire, frustums: mesh_views };
+            let sync_started = (recording_navigation && p.id == active).then(|| {
+                g.viewport.take_page_upload_wait();
+                Instant::now()
+            });
+            let frame = if Some(p.id) == navigation_id { navigation_frame } else { NavigationFrame::Full };
+            let show_navigation_preview = match frame {
+                NavigationFrame::Full => {
+                    g.viewport.sync_view(&g.device, &g.queue, p.id, &mut p.mesh, view);
+                    false
+                }
+                NavigationFrame::Preview => true,
+                NavigationFrame::LoadPages => {
+                    let pending = g.viewport.sync_view_step(
+                        &g.device,
+                        &g.queue,
+                        p.id,
+                        &mut p.mesh,
+                        view,
+                        navigation_preview::PAGES_PER_FRAME,
+                    );
+                    if pending == 0 {
+                        g.navigation_preview.finish();
+                    } else {
+                        navigation_repaint = Some(Duration::ZERO);
+                    }
+                    pending != 0
+                }
+            };
+            if let Some(started) = sync_started {
+                navigation_stages.mesh_sync = started.elapsed();
+                navigation_stages.upload_wait = g.viewport.take_page_upload_wait();
+                navigation_stages.pages = g.viewport.resident_page_counts(p.id);
+                navigation_stages.coarse = show_navigation_preview;
+            }
             if let Some([a, _]) = compare {
                 compare_items[if p.id == a { 0 } else { 2 }] = Some(oxy_render::DrawItem {
                     id: p.id,
@@ -1095,7 +1204,13 @@ impl App {
                 && !morph_pair.is_some_and(|pair| pair.contains(&p.id))
             {
                 let material = slot_of(p.id);
-                let shown = if proxied.contains(&p.id) { proxy_id(p.id) } else { p.id };
+                let shown = if show_navigation_preview {
+                    navigation_preview::DRAW_ID
+                } else if proxied.contains(&p.id) {
+                    proxy_id(p.id)
+                } else {
+                    p.id
+                };
                 if shown != p.id
                     && let Some(&color) = draw_colors.get(&p.id)
                 {
@@ -1231,6 +1346,7 @@ impl App {
         g.viewport.set_matcap_colors(scene_color, draw_colors);
         ed.sync_poly_overlay(&mut g.viewport, &g.device, poly_preview_draw);
 
+        let acquire_started = recording_navigation.then(Instant::now);
         let frame = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -1245,6 +1361,9 @@ impl App {
                 return;
             }
         };
+        if let Some(started) = acquire_started {
+            navigation_stages.acquire = started.elapsed();
+        }
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor { format: Some(g.view_format), ..Default::default() });
@@ -1383,7 +1502,9 @@ impl App {
         if export_area == Some(Area::Window) {
             export_pixels = snapshot::copy_to_buffer(&g.device, &mut encoder, &frame.texture, None);
         }
-        g.queue.submit(extra.into_iter().chain([encoder.finish()]));
+        let command_buffer = encoder.finish();
+        let submit_started = recording_navigation.then(Instant::now);
+        g.queue.submit(extra.into_iter().chain([command_buffer]));
         if let (Some(shot), Some(path)) = (shot.flatten(), &self.auto.screenshot) {
             match shot.save(&g.device, path, Format::Png) {
                 Ok(()) => log::info!("wrote screenshot {}", path.display()),
@@ -1396,9 +1517,12 @@ impl App {
         }
         g.window.pre_present_notify();
         g.queue.present(frame);
-        if let Some(timing) = &mut self.navigation_timing {
-            timing.presented(ed, now.elapsed());
-        }
+        let timing_repaint = self.navigation_timing.as_mut().and_then(|timing| {
+            let presented = Instant::now();
+            navigation_stages.submit_present = submit_started.map_or(Duration::ZERO, |start| presented - start);
+            timing.presented(ed, presented - now);
+            timing.dense.presented(now, presented, navigation_input == NavigationInput::Idle, navigation_stages)
+        });
         let export = export.and_then(|request| {
             if scatter_pending
                 && matches!(&request.source, Source::Camera { document, .. } if *document == ed.id)
@@ -1472,6 +1596,8 @@ impl App {
             .map(|v| v.repaint_delay)
             .into_iter()
             .chain(scatter_pending.then_some(Duration::from_millis(30)))
+            .chain(navigation_repaint.map(|delay| delay.saturating_sub(now.elapsed())))
+            .chain(timing_repaint)
             .min();
         if repaint_delay == Some(Duration::ZERO) || self.auto.screenshot.is_some() {
             g.window.request_redraw();

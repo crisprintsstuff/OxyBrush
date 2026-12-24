@@ -58,6 +58,28 @@ boundaries. Submit about 32 MiB of uploads at a time and wait for the
 previous batch before packing another. This bounds staging memory without
 waiting on every page when a zoom or orbit needs dozens of uploads.
 
+## Progressive navigation
+
+Enable this optional mode in Preferences > General. It applies to the active
+piece when desktop paging is needed and a lower subdivision level fits
+within 350,000 triangles and 350,000 vertices. A worker maps the inherited
+vertices. Sample current positions, paint and mask from the live mesh, then
+build the display mesh on a worker. Share immutable triangle lists with the
+subdivision stack. Mirroring detaches the changed lists. Discard results
+from a previous document, piece, topology, edit or face revision.
+
+While the camera moves, keep the whole preview visible and pause detail
+uploads. After 120 ms without movement, request up to eight new pages per
+frame for the current camera. Switch back when every visible page is ready.
+A change of direction during reload restarts the delay. Editing or capture
+requires full detail immediately. Split views, comparisons, shadow casters,
+hidden faces, wireframe and special shading keep the detailed path.
+
+With `--profile-navigation`, keep the latest completed capture for each
+setting on the current mesh revision. Track CPU time until presentation,
+including upload waits and peak resident page count. Exclude idle redraws
+and stop scheduling frames once detail returns and timing is complete.
+
 ## Follow-up work
 
 CPU mesh storage and streaming project files remain follow-up work. Total

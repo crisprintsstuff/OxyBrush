@@ -43,6 +43,7 @@ use crate::{Mesh, MeshData};
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 const NONE: u32 = u32::MAX;
 /// Sharpness of a border, or of a crease of weight 1: never runs out.
@@ -197,7 +198,7 @@ impl Polys {
 #[derive(Debug, Clone)]
 struct Level {
     uv: Vec<[Vec2; 3]>,
-    triangles: Vec<[u32; 3]>,
+    triangles: Arc<Vec<[u32; 3]>>,
     positions: Vec<Vec3>,
     /// Empty for level 0 or when all displacements are zero.
     details: Vec<Vec3>,
@@ -388,6 +389,15 @@ pub struct Multires {
     identity: bool,
 }
 
+/// Read-only topology for a coarse viewport mesh. Each level preserves the
+/// lower level's vertex IDs as a prefix, even after smoothing or editing.
+pub struct ViewportPreviewTopology {
+    pub triangles: Arc<Vec<[u32; 3]>>,
+    pub vertex_count: usize,
+    /// Mesh-order to level-order lookup, absent when both orders match.
+    pub source_vertices: Option<Arc<Vec<u32>>>,
+}
+
 /// Equal when the levels and active level match; which mesh the stack is
 /// bound to is session state and not compared.
 impl PartialEq for Multires {
@@ -412,7 +422,7 @@ impl Multires {
             scheme: Scheme::Loop,
             levels: vec![Level {
                 uv: d.uv,
-                triangles: d.triangles,
+                triangles: Arc::new(d.triangles),
                 positions: d.positions,
                 details: Vec::new(),
                 paint: Vec::new(),
@@ -471,6 +481,25 @@ impl Multires {
 
     pub fn level_count(&self) -> usize {
         self.levels.len()
+    }
+
+    /// Choose the highest lower level within the preview triangle budget.
+    /// Share only topology so a worker can map its vertices without a copy
+    /// of the dense mesh or a change to the subdivision stack.
+    pub fn viewport_preview_topology(&self, mesh: &Mesh, max_triangles: usize) -> Option<ViewportPreviewTopology> {
+        if !self.is_bound_to(mesh) {
+            return None;
+        }
+        let level = self.levels[..self.active].iter().rev().find(|level| {
+            !level.triangles.is_empty()
+                && level.triangles.len() <= max_triangles
+                && level.positions.len() <= max_triangles
+        })?;
+        Some(ViewportPreviewTopology {
+            triangles: Arc::clone(&level.triangles),
+            vertex_count: level.positions.len(),
+            source_vertices: (!self.identity).then(|| Arc::clone(&mesh.source_vertex)),
+        })
     }
 
     pub fn active(&self) -> usize {
@@ -691,7 +720,7 @@ impl Multires {
         } else {
             vec![false; base.triangles.len()]
         };
-        Some(MeshData { positions, triangles: base.triangles.clone(), hidden, ..Default::default() })
+        Some(MeshData { positions, triangles: base.triangles.as_ref().clone(), hidden, ..Default::default() })
     }
 
     /// Subdivided positions of level `k − 1`, in level `k` order, by the
@@ -980,7 +1009,7 @@ impl Multires {
                 let (triangles, refinement) = refine(&lvl.triangles, lvl.positions.len());
                 Level {
                     uv,
-                    triangles,
+                    triangles: Arc::new(triangles),
                     positions: Vec::new(),
                     details: Vec::new(),
                     paint: Vec::new(),
@@ -995,7 +1024,7 @@ impl Multires {
                 let triangles = quads.par_iter().flat_map_iter(|&[a, b, c, d]| [[a, b, c], [a, c, d]]).collect();
                 Level {
                     uv,
-                    triangles,
+                    triangles: Arc::new(triangles),
                     positions: Vec::new(),
                     details: Vec::new(),
                     paint: Vec::new(),
@@ -1294,7 +1323,7 @@ impl Multires {
         let lvl = &self.levels[self.active];
         MeshData {
             positions: lvl.positions.clone(),
-            triangles: lvl.triangles.clone(),
+            triangles: lvl.triangles.as_ref().clone(),
             mask: a.mask,
             groups: a.groups,
             hidden: a.hidden,
@@ -1390,7 +1419,7 @@ impl Multires {
             lvl.positions.iter_mut().for_each(flip);
             lvl.details.iter_mut().for_each(flip);
             let quads = matches!(lvl.polys, Some(Polys::Quads(_)));
-            mirror_faces(&mut lvl.triangles, &mut lvl.uv, quads);
+            mirror_faces(Arc::make_mut(&mut lvl.triangles).as_mut_slice(), &mut lvl.uv, quads);
             match &mut lvl.polys {
                 Some(Polys::Quads(q)) => q.iter_mut().for_each(|[_, b, _, d]| std::mem::swap(b, d)),
                 Some(Polys::Mixed { offsets, corners, .. }) => {
@@ -1490,7 +1519,7 @@ impl Multires {
         }
         let mut levels = vec![Level {
             uv: Vec::new(),
-            triangles: base_triangles,
+            triangles: Arc::new(base_triangles),
             positions: base_pos,
             details: Vec::new(),
             paint: Vec::new(),
@@ -1509,7 +1538,7 @@ impl Multires {
             let details = if all_zero { Vec::new() } else { pos.iter().zip(&smooth).map(|(p, s)| *p - *s).collect() };
             levels.push(Level {
                 uv: Vec::new(),
-                triangles,
+                triangles: Arc::new(triangles),
                 positions: pos,
                 details,
                 paint: Vec::new(),
@@ -1595,7 +1624,7 @@ impl Multires {
             scheme: Scheme::CatmullClark,
             levels: vec![Level {
                 uv: Vec::new(),
-                triangles: base_triangles,
+                triangles: Arc::new(base_triangles),
                 positions: base_pos,
                 details: Vec::new(),
                 paint: Vec::new(),
@@ -2866,6 +2895,31 @@ mod level_switch_tests {
                 got.len()
             );
         }
+    }
+
+    #[test]
+    fn navigation_topology_respects_budget_binding_and_mirror_isolation() {
+        let base = crate::primitives::icosphere(1, 1.0);
+        let mut stack = Multires::new(&base);
+        assert!(stack.viewport_preview_topology(&base, usize::MAX).is_none());
+        let mid = stack.add_level(&base);
+        let mid = rebuild_q(&mut stack, mid);
+        let high = stack.add_level(&mid);
+        let high = rebuild_q(&mut stack, high);
+        assert!(stack.viewport_preview_topology(&mid, usize::MAX).is_none());
+        assert!(stack.viewport_preview_topology(&high, base.triangle_count() - 1).is_none());
+        let coarse = stack.viewport_preview_topology(&high, mid.triangle_count() - 1).unwrap();
+        assert_eq!(coarse.triangles.len(), base.triangle_count());
+        let preview = stack.viewport_preview_topology(&high, usize::MAX).unwrap();
+        assert_eq!(preview.triangles.len(), mid.triangle_count());
+        let original = preview.triangles[0];
+        let mut mirrored = stack.clone();
+        assert!(Arc::ptr_eq(&preview.triangles, &mirrored.levels[1].triangles));
+        let mut data = stack.export_active(&high);
+        mirrored.mirror_x(&mut data);
+        assert_eq!(mirrored.levels[1].triangles[0], [original[0], original[2], original[1]]);
+        assert_eq!(preview.triangles[0], original);
+        assert_eq!(stack.levels[1].triangles[0], original);
     }
 
     #[test]
