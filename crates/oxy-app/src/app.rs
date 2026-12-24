@@ -921,6 +921,8 @@ impl App {
         // A curve stroke's preview is the whole piece with the stroke
         // applied: draw it in the piece's place, looking like the piece.
         let curve_piece = ed.preview_in_place();
+        let model_preview = ed.untinted_modeling_preview();
+        let draft_source = model_preview.and_then(|(_, source)| source);
         let morph_pair = ed.oxymorph_preview_pair();
         let morph_map = morph_pair.is_some() && ed.oxymorph_show_map();
         let morph_material = morph_pair.and_then(|_| ed.oxymorph_material());
@@ -960,7 +962,12 @@ impl App {
         if let Some(key) = morph_material.as_ref().filter(|key| matcap_key(key)) {
             wanted.push(key.clone());
         }
-        for p in ed.scene.pieces.iter().filter(|p| shown(p) || Some(p.id) == curve_piece || sources.contains(&p.id)) {
+        for p in ed
+            .scene
+            .pieces
+            .iter()
+            .filter(|p| shown(p) || [curve_piece, draft_source].contains(&Some(p.id)) || sources.contains(&p.id))
+        {
             if let Some(k) = piece_key(p)
                 && matcap_key(&k)
                 && !wanted.contains(&k)
@@ -1308,6 +1315,7 @@ impl App {
                 glass: mix_glass,
             });
         }
+        let mut untinted_preview = None;
         if let Some(preview) = ed.preview_mesh_mut() {
             let preview_id = if single_mix { MIX_ID } else { PREVIEW_ID };
             if Some(preview.topology_version()) == poly_preview_version {
@@ -1316,9 +1324,19 @@ impl App {
             let preview_wire = ((all_wires && poly_preview_draw.is_none()) || force_preview_wire)
                 && preview.triangle_count() <= oxy_render::MAX_WIREFRAME_TRIANGLES;
             g.viewport.sync(&g.device, &g.queue, preview_id, preview, hard_edge_angle, preview_wire);
-            // A piece shown in place (a curve stroke) keeps its material.
-            let material = if single_mix { mix_slot } else { curve_piece.map_or(0, slot_of) };
-            if !single_mix && let Some(&color) = curve_piece.and_then(|id| draw_colors.get(&id)) {
+            // Several tools share PREVIEW_ID. Only override the matching modeling draft.
+            let source = if let Some((version, source)) = model_preview
+                && version == preview.topology_version()
+                && curve_piece.is_none()
+                && !single_mix
+            {
+                untinted_preview = Some(preview_id);
+                source
+            } else {
+                curve_piece
+            };
+            let material = if single_mix { mix_slot } else { source.map_or(0, slot_of) };
+            if !single_mix && let Some(&color) = source.and_then(|id| draw_colors.get(&id)) {
                 draw_colors.insert(preview_id, color);
             }
             let item = oxy_render::DrawItem {
@@ -1330,7 +1348,7 @@ impl App {
                 wireframe: force_preview_wire,
                 color_map: single_mix && morph_map,
                 fur_colors: None,
-                glass: if single_mix { mix_glass } else { curve_piece.and_then(|id| glass.get(&id).copied()) },
+                glass: if single_mix { mix_glass } else { source.and_then(|id| glass.get(&id).copied()) },
             };
             if let Some([a, b]) = compare {
                 if curve_piece == Some(a) {
@@ -1379,6 +1397,7 @@ impl App {
         let mut encoder = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let mut view_settings = oxy_render::ViewSettings {
             boolean_operand: sculpt_operand,
+            untinted_preview,
             scene_bounds: {
                 let b = ed.oxymorph_compare_bounds().unwrap_or_else(|| ed.scene.bounds());
                 (!b.is_empty()).then(|| (b.min.to_array(), b.max.to_array()))

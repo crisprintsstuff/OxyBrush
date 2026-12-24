@@ -1504,6 +1504,7 @@ pub struct Editor {
     pub request_export_alpha: bool,
     pub(crate) screenshot_options: Option<crate::snapshot::Options>,
     preferred_appearance: ViewportPreferences,
+    pub modeling_preview_tint: bool,
     /// Keep the brush and its settings for the next session (Preferences).
     pub remember_brushes: bool,
     /// Each brush keeps its own settings (#305); see `brush_looks`.
@@ -1967,6 +1968,7 @@ impl Default for Editor {
             request_export_alpha: false,
             screenshot_options: None,
             preferred_appearance,
+            modeling_preview_tint: true,
             remember_brushes: false,
             settings_per_brush: true,
             lighter_inactive: false,
@@ -2526,6 +2528,7 @@ impl Editor {
             inactive_strength: appearance.view.inactive_strength,
             inactive_color: appearance.view.inactive_color,
             xray_scope: appearance.view.xray_scope,
+            modeling_preview_tint: self.modeling_preview_tint,
             wireframe: appearance.view.wireframe,
             wireframe_opacity: appearance.view.wireframe_opacity,
             wireframe_color: appearance.view.wireframe_color,
@@ -2874,6 +2877,7 @@ impl Editor {
         self.view.inactive_color = s.inactive_color;
         self.view.xray_scope = s.xray_scope;
         self.view.wireframe = s.wireframe;
+        self.modeling_preview_tint = s.modeling_preview_tint;
         self.view.wireframe_opacity = s.wireframe_opacity;
         self.view.wireframe_color = s.wireframe_color;
         self.view.background_style = s.background_style;
@@ -6338,6 +6342,7 @@ impl Editor {
         doc.shading_restore = (saved.shading_restore[0], saved.shading_restore[1]);
         doc.view = ViewSettings {
             boolean_operand: None,
+            untinted_preview: None,
             show_mask: saved.show_mask,
             show_groups: saved.show_groups,
             show_vertex_color: saved.show_vertex_color,
@@ -8844,6 +8849,23 @@ impl Editor {
     /// global wireframe is off (Add Primitive / Insert Primitive — [#568]).
     pub fn preview_forces_wireframe(&self) -> bool {
         self.primitive_edit.is_some() || self.insert_preview.is_some()
+    }
+
+    /// Identifies a modeling draft and its optional material source when tint is off.
+    pub(crate) fn untinted_modeling_preview(&self) -> Option<(u64, Option<u64>)> {
+        if self.modeling_preview_tint {
+            return None;
+        }
+        if let Some(tube) = &self.tube {
+            return Some((tube.preview.topology_version(), tube.into));
+        }
+        if let Some(spheres) = &self.spheres {
+            return Some((spheres.preview.topology_version(), spheres.replace.as_ref().map(|(id, _)| *id)));
+        }
+        if let Some(edit) = &self.primitive_edit {
+            return Some((edit.preview.topology_version(), None));
+        }
+        self.insert_preview.as_ref().map(|mesh| (mesh.topology_version(), self.scene.try_active().map(|p| p.id)))
     }
 
     /// The mesh to draw as a preview (an inserted primitive, a mask extract
@@ -16906,6 +16928,45 @@ mod tests {
     }
 
     #[test]
+    fn modeling_material_preview_tracks_only_the_live_draft() {
+        let mut e = editor();
+        e.open_primitive("sphere");
+        assert!(e.untinted_modeling_preview().is_none());
+
+        e.modeling_preview_tint = false;
+        let draft = e.preview_mesh_mut().unwrap().topology_version();
+        assert_eq!(e.untinted_modeling_preview(), Some((draft, None)));
+        assert!(e.preview_forces_wireframe());
+        e.cancel_primitive();
+        assert!(e.untinted_modeling_preview().is_none());
+
+        e.insert_preview = Some(primitives::cube(1, 1.0));
+        let inserted = e.preview_mesh_mut().unwrap().topology_version();
+        assert_eq!(e.untinted_modeling_preview(), Some((inserted, Some(e.scene.active().id))));
+        assert_ne!(draft, inserted);
+        assert!(e.preview_forces_wireframe());
+        e.insert_preview = None;
+
+        let host = e.scene.active().id;
+        for target in [Some(host), None] {
+            e.open_tube(vec![Vec3::ZERO, Vec3::Y], 0.1, target);
+            let tube = e.preview_mesh_mut().unwrap().topology_version();
+            assert_eq!(e.untinted_modeling_preview(), Some((tube, target)));
+            e.cancel_tube();
+        }
+        e.start_spheres();
+        let spheres = e.preview_mesh_mut().unwrap().topology_version();
+        assert_eq!(e.untinted_modeling_preview(), Some((spheres, None)));
+        e.finish_spheres();
+        let id = e.scene.active().id;
+        e.edit_spheres();
+        let edited = e.preview_mesh_mut().unwrap().topology_version();
+        assert_eq!(e.untinted_modeling_preview(), Some((edited, Some(id))));
+        e.modeling_preview_tint = true;
+        assert!(e.untinted_modeling_preview().is_none());
+    }
+
+    #[test]
     fn parametric_primitives_are_low_poly_unless_remeshed() {
         let mut e = editor();
         // The Add menu opens a window with a low-poly preview; nothing is added yet.
@@ -20292,6 +20353,7 @@ mod tests {
             inactive_color: [0.8, 0.1, 0.1],
             xray_scope: oxy_render::XrayScope::Active,
             wireframe: true,
+            modeling_preview_tint: false,
             wireframe_opacity: 0.8,
             wireframe_color: [0.2, 0.22, 0.25],
             stroke_from_empty: true,

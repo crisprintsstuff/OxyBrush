@@ -206,6 +206,8 @@ impl BackgroundStyle {
 pub struct ViewSettings {
     /// Preview item drawn over the Boolean result for operand sculpting.
     pub boolean_operand: Option<u64>,
+    /// Draw this preview with its material while keeping preview depth and X-ray behavior.
+    pub untinted_preview: Option<u64>,
     pub show_mask: bool,
     pub show_groups: bool,
     /// Tint the surface with vertex color (painted or imported). Off shows
@@ -322,6 +324,16 @@ impl FloorGrid {
 }
 
 impl ViewSettings {
+    fn piece_shading_code(&self, item: &DrawItem, multiple: bool) -> f32 {
+        if item.preview && self.untinted_preview != Some(item.id) {
+            2.0
+        } else if item.preview || item.active || !multiple {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
     /// Put the backdrop back to the built-in gradient and its colors.
     pub fn reset_background(&mut self) {
         let d = Self::default();
@@ -335,6 +347,7 @@ impl Default for ViewSettings {
     fn default() -> Self {
         Self {
             boolean_operand: None,
+            untinted_preview: None,
             show_mask: true,
             show_groups: false,
             show_vertex_color: true,
@@ -431,9 +444,8 @@ impl XrayScope {
 pub struct DrawItem {
     pub id: u64,
     pub active: bool,
-    /// Something not yet in the scene (an inserted primitive or a mask
-    /// extract being adjusted): drawn with a blue glaze so it reads as a
-    /// preview rather than part of the model.
+    /// Something not yet in the scene, such as an inserted primitive or a
+    /// mask extract being adjusted. Tint it unless the view requests its material.
     pub preview: bool,
     /// Which matcap the piece is shown with: 0 the scene's, 1 to
     /// [`MATERIAL_SLOTS`] one set with [`Viewport::set_material_slot`].
@@ -2197,13 +2209,7 @@ impl ViewportRenderer {
                 let flags = [
                     if settings.show_groups { 1.0 } else { 0.0 },
                     // 2 = preview glaze, 1 = active, 0 = inactive (dimmed).
-                    if item.preview {
-                        2.0
-                    } else if item.active || !multiple {
-                        1.0
-                    } else {
-                        0.0
-                    },
+                    settings.piece_shading_code(item, multiple),
                     if settings.wireframe || item.wireframe { 1.0 } else { 0.0 },
                     if settings.wireframe {
                         settings.wireframe_opacity
@@ -3147,6 +3153,28 @@ mod tests {
         // GpuLighting: 5 vec4, 4 lights of 5 vec4, 4 mat4.
         assert_eq!(std::mem::size_of::<lighting::GpuLighting>(), 5 * 16 + 4 * 80 + 4 * 64);
         assert_eq!(std::mem::size_of::<PostUniforms>(), 3 * 16);
+    }
+
+    #[test]
+    fn untinted_preview_uses_material_shading_and_stays_out_of_xray() {
+        let preview = DrawItem {
+            id: 10,
+            active: true,
+            preview: true,
+            material: 0,
+            instances: None,
+            wireframe: true,
+            color_map: false,
+            fur_colors: None,
+            glass: None,
+        };
+        let other = DrawItem { id: 11, ..preview };
+        assert_eq!(ViewSettings::default().piece_shading_code(&preview, true), 2.0);
+
+        let view = ViewSettings { untinted_preview: Some(preview.id), ..Default::default() };
+        assert_eq!(view.piece_shading_code(&preview, true), 1.0);
+        assert_eq!(view.piece_shading_code(&other, true), 2.0);
+        assert!(!XrayScope::AllVisible.includes(&preview));
     }
 
     #[test]
