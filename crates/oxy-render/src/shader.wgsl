@@ -110,6 +110,14 @@ struct FsOut {
     @location(1) normal_depth: vec4<f32>,
 };
 
+fn linear_vertex_paint(c: u32) -> vec3<f32> {
+    // Unpainted vertices store white, which is already linear white.
+    if ((c & 0x00ffffffu) == 0x00ffffffu) {
+        return vec3<f32>(1.0);
+    }
+    return pow(unpack(c), vec3<f32>(2.2));
+}
+
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     var o: VsOut;
@@ -121,7 +129,7 @@ fn vs_main(v: VsIn) -> VsOut {
     o.view_depth = -vp.z;
     o.view_pos = vp;
     // Paint is stored as the sRGB color the user picked; shade in linear.
-    o.paint = pow(unpack(v.paint), vec3<f32>(2.2));
+    o.paint = linear_vertex_paint(v.paint);
     o.world_pos = v.position;
     o.world_normal = v.normal;
     return o;
@@ -146,7 +154,7 @@ fn vs_main_instanced(v: VsIn, inst: InstIn) -> VsOut {
     if (piece.fur_root.w > 0.5) {
         o.paint = mix(piece.fur_root.rgb, piece.fur_tip.rgb, clamp(v.position.y, 0.0, 1.0));
     } else {
-        o.paint = pow(unpack(v.paint), vec3<f32>(2.2));
+        o.paint = linear_vertex_paint(v.paint);
     }
     o.world_pos = wp;
     o.world_normal = wn;
@@ -533,7 +541,7 @@ fn fs_main(
     }
     if (piece.flags.x > 0.5 && !has_fur_colors) {
         var gc = i.group_color;
-        //PRIM gc = face_colors[prim];
+        //PRIM gc = face_colors[min(prim, arrayLength(&face_colors) - 1u)];
         let g = unpack(gc);
         // Tint by group color while keeping the matcap's shading.
         let lum = dot(color, vec3<f32>(0.299, 0.587, 0.114));

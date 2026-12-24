@@ -12,7 +12,14 @@ use oxy_mesh::hard_edges;
 pub mod lighting;
 mod modeling;
 mod reference;
+mod residency;
+pub use residency::MeshView;
+use residency::{PageCache, ResidentSync};
+mod vertex_pages;
+#[cfg(test)]
+mod vertex_pages_tests;
 pub use reference::ReferencePlane;
+use vertex_pages::{PageLayout, PageVertices, VertexPage};
 pub mod matcap;
 
 pub use camera::{
@@ -493,24 +500,48 @@ impl InstanceSet {
 
 /// One bounded draw call partition of an index buffer and its face colors bind group.
 struct GpuPartition {
+    page: usize,
+    draw: bool,
     indices: wgpu::Buffer,
     index_count: u32,
+    index_format: wgpu::IndexFormat,
+    face_colors: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
 
+#[derive(Clone)]
+struct PartitionPlan {
+    triangle_limit: usize,
+    per_face_colors: bool,
+    any_hidden: bool,
+    uniform_color: Option<wgpu::Buffer>,
+}
+
+impl PartitionPlan {
+    fn ranges(&self, count: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+        let limit = self.triangle_limit;
+        (0..count).step_by(limit).map(move |start| start..(start + limit).min(count))
+    }
+}
+
+struct PartitionMesh<'a> {
+    mesh: &'a Mesh,
+    hard: &'a hard_edges::HardEdges,
+    lut: &'a [u32],
+    uniforms: &'a wgpu::Buffer,
+}
+
 struct GpuMesh {
-    // All partitions bind slices of this one allocation.
-    face_colors: wgpu::Buffer,
-    vertices: Arc<wgpu::Buffer>,
-    viewport_share: Option<u64>,
+    vertices: Vec<VertexPage>,
     partitions: Vec<GpuPartition>,
-    total_index_count: u32,
-    line_indices: wgpu::Buffer,
-    line_index_count: u32,
+    line_indices: Vec<Option<(wgpu::Buffer, u32)>>,
+    copy_fans: Option<Arc<[u32]>>,
+    residency: Option<PageCache>,
     piece_uniforms: wgpu::Buffer,
-    wire_bind_group: wgpu::BindGroup,
+    uploaded_piece_uniforms: Option<PieceUniforms>,
     topology_version: u64,
     face_version: u64,
+    viewport_share: Option<u64>,
     group_lut: Vec<u32>,
     /// Vertices drawn with one normal per smooth fan (hard edges).
     hard: Arc<hard_edges::HardEdges>,
@@ -518,6 +549,23 @@ struct GpuMesh {
     /// rebuilds it; the same angle does not.
     split_angle: f32,
     wireframe: bool,
+}
+
+impl GpuMesh {
+    fn draw_partitions(&self, pass: &mut wgpu::RenderPass<'_>, count: u32, bind_piece: bool) {
+        let mut bound_page = None;
+        for part in self.partitions.iter().filter(|part| part.draw) {
+            if bound_page != Some(part.page) {
+                pass.set_vertex_buffer(0, self.vertices[part.page].buffer.slice(..));
+                bound_page = Some(part.page);
+            }
+            if bind_piece {
+                pass.set_bind_group(1, &part.bind_group, &[]);
+            }
+            pass.set_index_buffer(part.indices.slice(..), part.index_format);
+            pass.draw_indexed(0..part.index_count, 0, 0..count);
+        }
+    }
 }
 
 pub struct ViewportRenderer {
@@ -541,6 +589,7 @@ pub struct ViewportRenderer {
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     piece_layout: wgpu::BindGroupLayout,
+    default_face_colors: wgpu::Buffer,
     matcap: wgpu::Texture,
     meshes: HashMap<u64, GpuMesh>,
     /// Instance sets by key (surface instances, RFC 0022).
@@ -660,25 +709,34 @@ pub struct MeshBufferProfile {
     pub meshes: usize,
     pub bytes: u64,
     pub largest: u64,
+    pub resident_pages: usize,
+    pub tracked_pages: usize,
 }
 
 impl ViewportRenderer {
     /// Count each resident allocation once, including after a vertex-only detach.
     pub fn mesh_buffer_profile(&self) -> MeshBufferProfile {
-        let mut profile = MeshBufferProfile { meshes: self.meshes.len(), ..Default::default() };
         let mut buffers = Vec::new();
         for mesh in self.meshes.values() {
-            buffers.extend([mesh.vertices.as_ref(), &mesh.line_indices, &mesh.face_colors, &mesh.piece_uniforms]);
-            buffers.extend(mesh.partitions.iter().map(|p| &p.indices));
+            buffers.push(&mesh.piece_uniforms);
+            buffers.extend(mesh.vertices.iter().map(|page| page.buffer.as_ref()));
+            for part in &mesh.partitions {
+                buffers.extend([&part.indices, &part.face_colors]);
+            }
+            buffers.extend(mesh.line_indices.iter().flatten().map(|(lines, _)| lines));
         }
-        // wgpu compares handles by resource identity, including cloned handles.
         buffers.sort_unstable();
         buffers.dedup();
-        for buffer in buffers {
-            profile.bytes += buffer.size();
-            profile.largest = profile.largest.max(buffer.size());
-        }
-        profile
+        let (bytes, largest) = buffers
+            .into_iter()
+            .map(wgpu::Buffer::size)
+            .fold((0, 0), |(total, largest), size| (total + size, largest.max(size)));
+        let (resident_pages, tracked_pages) = self
+            .meshes
+            .values()
+            .filter_map(|mesh| Some((mesh.vertices.len(), mesh.residency.as_ref()?.page_count())))
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        MeshBufferProfile { meshes: self.meshes.len(), bytes, largest, resident_pages, tracked_pages }
     }
 
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, color_format: wgpu::TextureFormat) -> Self {
@@ -1201,7 +1259,13 @@ impl ViewportRenderer {
         let shadow_pipeline = make_shadow_pipeline("vs_shadow", false);
         let shadow_pipeline_instanced = make_shadow_pipeline("vs_shadow_instanced", true);
 
+        let default_face_colors = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("oxy default face color"),
+            contents: bytemuck::bytes_of(&group_color(0)),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
         let mut r = Self {
+            default_face_colors,
             viewport_layout: layout,
             matcap_view,
             matcap_sampler: sampler,
@@ -1373,35 +1437,6 @@ impl ViewportRenderer {
         }
     }
 
-    // Partition bindings mix immutable geometry with a piece-specific uniform.
-    // Rebind the same slices when sharing an allocation with another piece.
-    fn bind_partition(
-        &self,
-        device: &wgpu::Device,
-        uniforms: &wgpu::Buffer,
-        faces: &wgpu::Buffer,
-        part: usize,
-        indices: wgpu::Buffer,
-        index_count: u32,
-    ) -> GpuPartition {
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("oxy piece partition"),
-            layout: &self.piece_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: faces,
-                        offset: (part * PARTITION_TRIANGLES * 4) as u64,
-                        size: wgpu::BufferSize::new(u64::from(index_count / 3) * 4),
-                    }),
-                },
-            ],
-        });
-        GpuPartition { indices, index_count, bind_group }
-    }
-
     /// Upload changes for one piece: full rebuild on a topology, face or
     /// hard-edge angle change, otherwise dirty chunks only. Returns the
     /// number of chunks uploaded.
@@ -1419,6 +1454,32 @@ impl ViewportRenderer {
         split_angle_deg: f32,
         wireframe: bool,
     ) -> usize {
+        self.sync_view(device, queue, id, mesh, MeshView { split_angle_deg, wireframe, frustums: &[] })
+    }
+
+    /// Sync an ordinary world-space piece for the supplied cameras. An empty
+    /// view list requests full geometry (e.g. for transformed instances).
+    pub fn sync_view(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u64,
+        mesh: &mut Mesh,
+        view: MeshView<'_>,
+    ) -> usize {
+        self.sync_with_budget(device, queue, id, mesh, view, residency::PAGE_CACHE_BYTES)
+    }
+
+    fn sync_with_budget(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u64,
+        mesh: &mut Mesh,
+        view: MeshView<'_>,
+        budget: u64,
+    ) -> usize {
+        let MeshView { split_angle_deg, wireframe, frustums } = view;
         let split_angle_deg = hard_edges::clamp_split_angle(split_angle_deg);
         let want_wireframe = wireframe && mesh.triangle_count() <= MAX_WIREFRAME_TRIANGLES;
         let topology = mesh.topology_version();
@@ -1428,230 +1489,164 @@ impl ViewportRenderer {
         let layout_matches = |g: &GpuMesh| {
             g.topology_version == topology && g.face_version == faces && (g.split_angle - split_angle_deg).abs() <= 1e-3
         };
-        let rebuild = cached.is_none_or(|g| !layout_matches(g));
+        let stream = (!frustums.is_empty() || cached.is_some_and(|g| g.residency.is_some()))
+            && residency::should_page(mesh, device.limits().max_buffer_size, budget);
+        let rebuild = cached.is_none_or(|g| !layout_matches(g) || g.residency.is_some() != stream);
         let reusable =
             share.filter(|_| rebuild || cached.is_some_and(|g| g.viewport_share != share)).and_then(|share| {
                 self.meshes.iter().find_map(|(&other, g)| {
-                    (other != id && g.viewport_share == Some(share) && layout_matches(g)).then_some(g)
+                    (other != id
+                        && g.viewport_share == Some(share)
+                        && layout_matches(g)
+                        && g.residency.is_some() == stream)
+                        .then_some(g)
                 })
             });
-        if rebuild || reusable.is_some() {
+        let reused = reusable.is_some();
+        if rebuild || reused {
+            let mut residency = None;
             let piece_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("oxy piece uniforms"),
                 size: std::mem::size_of::<PieceUniforms>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            if let Some(source) = reusable {
-                let partitions: Vec<_> = source
+            let (vertices, partitions, group_lut, hard, copy_fans) = if let Some(source) = reusable {
+                residency = source.residency.clone();
+                let partitions = source
                     .partitions
                     .iter()
-                    .enumerate()
-                    .map(|(i, part)| {
-                        self.bind_partition(
+                    .map(|part| {
+                        let mut shared = self.bind_partition(
                             device,
                             &piece_uniforms,
-                            &source.face_colors,
-                            i,
                             part.indices.clone(),
-                            part.index_count,
-                        )
+                            (part.index_count, part.index_format),
+                            part.face_colors.clone(),
+                            part.page,
+                        );
+                        shared.draw = part.draw;
+                        shared
                     })
                     .collect();
-                let (line_indices, line_index_count) = if source.wireframe == want_wireframe {
-                    (source.line_indices.clone(), source.line_index_count)
-                } else {
-                    upload_wire_lines(device, mesh, want_wireframe)
-                };
-                let copy = GpuMesh {
-                    vertices: Arc::clone(&source.vertices),
-                    viewport_share: share,
-                    face_colors: source.face_colors.clone(),
-                    total_index_count: source.total_index_count,
-                    wire_bind_group: partitions[0].bind_group.clone(),
+                (
+                    source.vertices.clone(),
                     partitions,
-                    line_indices,
-                    line_index_count,
-                    piece_uniforms,
-                    topology_version: topology,
-                    face_version: faces,
-                    group_lut: source.group_lut.clone(),
-                    hard: Arc::clone(&source.hard),
-                    split_angle: source.split_angle,
-                    wireframe: want_wireframe,
+                    source.group_lut.clone(),
+                    Arc::clone(&source.hard),
+                    source.copy_fans.clone(),
+                )
+            } else {
+                let max_group = mesh.groups().iter().copied().max().unwrap_or(0) as usize;
+                let mut lut: Vec<u32> = (0..=max_group).map(|g| group_color(g as u32)).collect();
+                let vertex_lut: &[u32] = if self.exact_face_colors { &[] } else { &lut };
+                let hard = Arc::new(hard_edges::HardEdges::find(mesh, split_angle_deg));
+                let paged = stream
+                    || hard.vertex_count() as u64 * size_of::<GpuVertex>() as u64 > device.limits().max_buffer_size;
+                let copy_fans = paged.then(|| vertex_pages::copy_fans(&hard));
+                let plan = self.partition_plan(device, mesh, paged);
+                let (partitions, vertices) = if stream {
+                    residency = Some(PageCache::new(mesh, plan));
+                    (Vec::new(), Vec::new())
+                } else {
+                    let single = (!paged).then(|| upload_initial_vertices(device, mesh, vertex_lut, &hard));
+                    let (partitions, mut vertices) = self.upload_partitions(
+                        device,
+                        PartitionMesh { mesh, hard: &hard, lut: &lut, uniforms: &piece_uniforms },
+                        &plan,
+                        copy_fans.as_deref().map(|fans| (fans, queue)),
+                        plan.ranges(mesh.triangle_count()),
+                    );
+                    if let Some(buffer) = single {
+                        vertices.push(VertexPage { buffer: Arc::new(buffer), layout: None });
+                    }
+                    (partitions, vertices)
                 };
-                self.meshes.insert(id, copy);
-                mesh.take_dirty();
-                return 0;
-            }
-            let max_group = mesh.groups().iter().copied().max().unwrap_or(0) as usize;
-            let lut: Vec<u32> = (0..=max_group).map(|g| group_color(g as u32)).collect();
-            let max_storage_size = device.limits().max_storage_buffer_binding_size as usize;
-            let max_faces = max_storage_size / std::mem::size_of::<u32>();
-            let vertex_lut: &[u32] =
-                if self.exact_face_colors && mesh.triangle_count() <= max_faces { &[] } else { &lut };
-            let hard = Arc::new(hard_edges::HardEdges::find(mesh, split_angle_deg));
-            let verts = gpu_vertices(mesh, vertex_lut, &hard);
-            let max_buf_size = device.limits().max_buffer_size;
-            let verts_bytes = (verts.len() * std::mem::size_of::<GpuVertex>()) as u64;
-            if verts_bytes > max_buf_size {
-                eprintln!(
-                    "oxy-render: Mesh vertices size ({} MB) exceeds GPU limit ({} MB). Rebuild skipped.",
-                    verts_bytes / (1024 * 1024),
-                    max_buf_size / (1024 * 1024)
-                );
-                return 0;
-            }
-            let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("oxy vertices"),
-                contents: bytemuck::cast_slice(&verts),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-            });
-            // Visible triangles only; face colors in the same order.
-            let any_hidden = mesh.any_hidden();
-            let (indices, index_count): (Option<Vec<[u32; 3]>>, u32) = if !any_hidden && hard.is_empty() {
-                (None, mesh.triangles.len() as u32 * 3)
-            } else {
-                let mut vis = Vec::with_capacity(mesh.triangle_count());
-                for (t, tri) in mesh.triangles.iter().enumerate() {
-                    if !any_hidden || !mesh.hidden()[t] {
-                        vis.push(hard.remap(t as u32, *tri));
-                    }
+                if self.exact_face_colors && !stream {
+                    lut = Vec::new();
                 }
-                let count = vis.len() as u32 * 3;
-                (Some(vis), count)
+                (vertices, partitions, lut, hard, copy_fans)
             };
-
-            let face_colors: Vec<u32> = if !any_hidden {
-                mesh.groups()
-                    .par_iter()
-                    .map(|&g| {
-                        let g = g as usize;
-                        if g < lut.len() { lut[g] } else { group_color(g as u32) }
-                    })
-                    .collect()
+            let line_indices = if want_wireframe {
+                reusable
+                    .filter(|g| g.wireframe)
+                    .map_or_else(|| upload_wire_pages(device, mesh, &vertices, &hard), |g| g.line_indices.clone())
             } else {
-                let mut fc = Vec::with_capacity(mesh.triangle_count());
-                for (t, &h) in mesh.hidden().iter().enumerate() {
-                    if !h {
-                        let g = mesh.groups()[t] as usize;
-                        fc.push(if g < lut.len() { lut[g] } else { group_color(mesh.groups()[t]) });
-                    }
-                }
-                fc
+                Vec::new()
             };
-            let face_colors_slice = if face_colors.is_empty() {
-                &[0u32]
-            } else if face_colors.len() > max_faces {
-                &face_colors[..max_faces]
-            } else {
-                face_colors.as_slice()
-            };
-
-            let faces = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("oxy face colors"),
-                contents: bytemuck::cast_slice(face_colors_slice),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-            let triangles_slice: &[[u32; 3]] = match &indices {
-                Some(vis) => vis.as_slice(),
-                None => mesh.triangles.as_slice(),
-            };
-
-            let partitions: Vec<GpuPartition> = if triangles_slice.is_empty() {
-                let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("oxy indices empty"),
-                    contents: &[0u8; 12],
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                vec![self.bind_partition(device, &piece_uniforms, &faces, 0, index_buffer, 0)]
-            } else {
-                triangles_slice
-                    .chunks(PARTITION_TRIANGLES)
-                    .enumerate()
-                    .map(|(chunk_idx, tri_chunk)| {
-                        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some(&format!("oxy indices part {chunk_idx}")),
-                            contents: bytemuck::cast_slice(tri_chunk),
-                            usage: wgpu::BufferUsages::INDEX,
-                        });
-                        self.bind_partition(
-                            device,
-                            &piece_uniforms,
-                            &faces,
-                            chunk_idx,
-                            index_buffer,
-                            (tri_chunk.len() * 3) as u32,
-                        )
-                    })
-                    .collect()
-            };
-
-            let wire_bind_group = partitions[0].bind_group.clone();
-
-            let (line_indices, line_index_count) = upload_wire_lines(device, mesh, want_wireframe);
             self.meshes.insert(
                 id,
                 GpuMesh {
-                    face_colors: faces,
-                    vertices: Arc::new(vertices),
-                    viewport_share: share,
+                    vertices,
                     partitions,
-                    total_index_count: index_count,
                     line_indices,
-                    line_index_count,
+                    copy_fans,
+                    residency,
                     piece_uniforms,
-                    wire_bind_group,
-                    topology_version: mesh.topology_version(),
-                    face_version: mesh.face_version(),
-                    group_lut: if self.exact_face_colors { Vec::new() } else { lut },
+                    uploaded_piece_uniforms: None,
+                    topology_version: topology,
+                    face_version: faces,
+                    viewport_share: share,
+                    group_lut,
                     hard,
                     split_angle: split_angle_deg,
                     wireframe: want_wireframe,
                 },
             );
-            return mesh.take_dirty().len();
+            if !stream {
+                let chunks = mesh.take_dirty().len();
+                return if reused { 0 } else { chunks };
+            }
+        }
+        if stream {
+            return self.sync_resident_pages(
+                device,
+                queue,
+                id,
+                mesh,
+                ResidentSync { views: frustums, wireframe: want_wireframe, budget, reused },
+            );
         }
         let gpu = self.meshes.get_mut(&id).expect("cached mesh");
         if gpu.wireframe != want_wireframe {
-            (gpu.line_indices, gpu.line_index_count) = upload_wire_lines(device, mesh, want_wireframe);
+            gpu.line_indices =
+                if want_wireframe { upload_wire_pages(device, mesh, &gpu.vertices, &gpu.hard) } else { Vec::new() };
             gpu.wireframe = want_wireframe;
         }
         gpu.viewport_share = share;
         let dirty = mesh.take_dirty();
-        let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
-        for &c in &dirty {
-            let r = mesh.chunks[c as usize].vertices.clone();
-            if r.is_empty() {
-                continue;
-            }
-            let (start, end) = (r.start as usize, r.end as usize);
-            match runs.last_mut() {
-                Some(last) if last.end == start => last.end = end,
-                _ => runs.push(start..end),
-            }
+        let runs = dirty_vertex_runs(mesh, &dirty);
+        if runs.is_empty() {
+            return dirty.len();
         }
-        if !runs.is_empty() && Arc::strong_count(&gpu.vertices) > 1 {
-            // Give the edited piece independent vertex storage. Preserve the
-            // immutable index buffers and copy the untouched vertices on the GPU.
-            let size = gpu.vertices.size();
-            let vertices = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("oxy detached vertices"),
-                size,
-                usage: gpu.vertices.usage(),
-                mapped_at_creation: false,
-            });
-            let mut encoder = device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("oxy copy shared vertices") });
-            encoder.copy_buffer_to_buffer(&gpu.vertices, 0, &vertices, 0, size);
-            // Submit before the dirty writes below, which wgpu queues for the
-            // next submit. Reversing the order would overwrite the edit.
-            queue.submit([encoder.finish()]);
-            gpu.vertices = Arc::new(vertices);
+        if let Some(copy_fans) = &gpu.copy_fans {
+            PageVertices { mesh, lut: &gpu.group_lut, hard: &gpu.hard, copy_fans }.update(
+                device,
+                queue,
+                &mut gpu.vertices,
+                &runs,
+            );
+            return dirty.len();
         }
+        let vertices = &mut gpu.vertices[0].buffer;
+        detach_vertices(device, queue, vertices);
         let m = mesh;
         let stride = std::mem::size_of::<GpuVertex>() as u64;
         for run in runs {
+            let fans = gpu.hard.fans_in(run.start as u32..run.end as u32);
+            if run.len() <= 4096
+                && fans.is_empty()
+                && let Some(mut staging) = queue.write_buffer_with(
+                    vertices,
+                    run.start as u64 * stride,
+                    wgpu::BufferSize::new(run.len() as u64 * stride).expect("nonempty dirty run"),
+                )
+            {
+                // Build ordinary vertices directly in the upload allocation.
+                // Hard-edge runs below also need their packed vertices in CPU memory.
+                pack_vertex_run(m, run.start, &gpu.group_lut, staging.slice(..));
+                continue;
+            }
             let mut staging: Vec<GpuVertex> = if run.len() > 4096 {
                 run.clone().into_par_iter().map(|i| vertex(m, i, &gpu.group_lut)).collect()
             } else {
@@ -1661,7 +1656,7 @@ impl ViewportRenderer {
             // (which are a run of their own, see HardEdges).
             let mut copies: Vec<GpuVertex> = Vec::new();
             let mut first_copy = None;
-            for i in gpu.hard.fans_in(run.start as u32..run.end as u32) {
+            for i in fans {
                 let f = &gpu.hard.fans[i];
                 let mut v = staging[f.vertex as usize - run.start];
                 v.normal = gpu.hard.normal(m, i).to_array();
@@ -1672,12 +1667,186 @@ impl ViewportRenderer {
                     copies.push(v);
                 }
             }
-            queue.write_buffer(&gpu.vertices, run.start as u64 * stride, bytemuck::cast_slice(&staging));
+            queue.write_buffer(vertices, run.start as u64 * stride, bytemuck::cast_slice(&staging));
             if let Some(first) = first_copy {
-                queue.write_buffer(&gpu.vertices, first as u64 * stride, bytemuck::cast_slice(&copies));
+                queue.write_buffer(vertices, first as u64 * stride, bytemuck::cast_slice(&copies));
             }
         }
         dirty.len()
+    }
+
+    fn partition_plan(&self, device: &wgpu::Device, mesh: &Mesh, paged: bool) -> PartitionPlan {
+        let limits = device.limits();
+        let index_capacity = limits.max_buffer_size / size_of::<[u32; 3]>() as u64;
+        let triangle_limit = PARTITION_TRIANGLES.min(index_capacity as usize);
+        let uniform_group = if self.exact_face_colors {
+            mesh.groups().first().copied().filter(|&g| mesh.groups().iter().all(|&id| id == g))
+        } else {
+            None
+        };
+        let per_face_colors = self.exact_face_colors && uniform_group.is_none();
+        // A single group across the mesh needs one color, even on the exact shader path.
+        let uniform_color = uniform_group.filter(|&g| g != 0).map(|g| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("oxy uniform face color"),
+                contents: bytemuck::bytes_of(&group_color(g)),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        });
+        let triangle_limit = if per_face_colors {
+            let face_capacity =
+                limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) / size_of::<u32>() as u64;
+            triangle_limit.min(face_capacity as usize)
+        } else {
+            triangle_limit
+        };
+        // A triangle can contribute three distinct vertices, even on a
+        // disconnected mesh. Reserve enough room for that worst case.
+        let triangle_limit = if paged {
+            triangle_limit.min((limits.max_buffer_size / (3 * size_of::<GpuVertex>()) as u64) as usize)
+        } else {
+            triangle_limit
+        };
+        PartitionPlan { triangle_limit, per_face_colors, uniform_color, any_hidden: mesh.any_hidden() }
+    }
+
+    fn upload_partitions(
+        &self,
+        device: &wgpu::Device,
+        source: PartitionMesh<'_>,
+        plan: &PartitionPlan,
+        paging: Option<(&[u32], &wgpu::Queue)>,
+        ranges: impl IntoIterator<Item = std::ops::Range<usize>>,
+    ) -> (Vec<GpuPartition>, Vec<VertexPage>) {
+        let PartitionMesh { mesh, hard, lut, uniforms: piece_uniforms } = source;
+        let PartitionPlan { per_face_colors, uniform_color, any_hidden, .. } = plan;
+        let any_hidden = *any_hidden;
+        let remap_indices = any_hidden || !hard.is_empty() || paging.is_some();
+        let mut remapped = Vec::new();
+        let mut compact_indices = Vec::new();
+        let mut colors = Vec::new();
+        let mut partitions = Vec::new();
+        let mut pages = Vec::new();
+        let mut previous_upload = None;
+        let mut pending_bytes = 0;
+        const UPLOAD_BATCH_BYTES: u64 = 32 * 1024 * 1024;
+        // Source order keeps draw indices and primitive colors aligned.
+        for range in ranges {
+            let triangles = &mesh.triangles[range.clone()];
+            let visible = range.clone().filter(|&t| !any_hidden || !mesh.hidden()[t]);
+            let page = pages.len();
+            let indices = if remap_indices {
+                remapped.clear();
+                if !any_hidden && hard.is_empty() {
+                    remapped.extend_from_slice(triangles);
+                } else {
+                    remapped.extend(visible.clone().map(|t| hard.remap(t as u32, mesh.triangles[t])));
+                }
+                if let Some((copy_fans, _)) = paging.filter(|_| !remapped.is_empty()) {
+                    let owned = (!any_hidden
+                        && hard.is_empty()
+                        && range.start.is_multiple_of(oxy_mesh::CHUNK_TRIANGLES)
+                        && (range.end == mesh.triangle_count() || range.end.is_multiple_of(oxy_mesh::CHUNK_TRIANGLES)))
+                    .then(|| {
+                        let first = mesh.triangle_chunk(range.start as u32) as usize;
+                        let last = mesh.triangle_chunk((range.end - 1) as u32) as usize;
+                        mesh.chunks[first].vertices.start..mesh.chunks[last].vertices.end
+                    });
+                    let layout = PageLayout::remap(&mut remapped, range.clone(), owned);
+                    let lut = if self.exact_face_colors { &[] } else { lut };
+                    pages.push(PageVertices { mesh, lut, hard, copy_fans }.upload(device, layout));
+                }
+                remapped.as_slice()
+            } else {
+                triangles
+            };
+            if indices.is_empty() {
+                continue;
+            }
+            let (index_format, index_bytes) = if paging.is_some()
+                && pages[page].layout.as_ref().expect("paged layout").ids.len() <= usize::from(u16::MAX) + 1
+            {
+                compact_indices.clear();
+                compact_indices.extend(indices.as_flattened().iter().map(|&v| v as u16));
+                (wgpu::IndexFormat::Uint16, bytemuck::cast_slice(compact_indices.as_slice()))
+            } else {
+                (wgpu::IndexFormat::Uint32, bytemuck::cast_slice(indices))
+            };
+            let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("oxy partition indices"),
+                contents: index_bytes,
+                usage: wgpu::BufferUsages::INDEX,
+            });
+            let faces = per_face_colors.then(|| {
+                let color = |t: usize| {
+                    let g = mesh.groups()[t];
+                    lut.get(g as usize).copied().unwrap_or_else(|| group_color(g))
+                };
+                if any_hidden {
+                    colors.clear();
+                    colors.extend(visible.map(color));
+                } else {
+                    range.into_par_iter().map(color).collect_into_vec(&mut colors);
+                }
+                debug_assert_eq!(colors.len(), indices.len());
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("oxy partition face colors"),
+                    contents: bytemuck::cast_slice(&colors),
+                    usage: wgpu::BufferUsages::STORAGE,
+                })
+            });
+            let face_colors =
+                faces.or_else(|| uniform_color.clone()).unwrap_or_else(|| self.default_face_colors.clone());
+            if paging.is_some() {
+                pending_bytes += pages[page].buffer.size() + index_buffer.size() + face_colors.size();
+            }
+            partitions.push(self.bind_partition(
+                device,
+                piece_uniforms,
+                index_buffer,
+                ((indices.len() * 3) as u32, index_format),
+                face_colors,
+                page,
+            ));
+            if let Some((_, queue)) = paging
+                && pending_bytes >= UPLOAD_BATCH_BYTES
+            {
+                // Keep mapped staging bounded while overlapping the transfer
+                // of the previous batch with CPU packing of the next one.
+                let submitted = queue.submit([]);
+                if let Some(previous) = previous_upload.replace(submitted) {
+                    let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(previous), timeout: None });
+                }
+                pending_bytes = 0;
+            }
+        }
+        if let Some((_, queue)) = paging
+            && pending_bytes > 0
+        {
+            // Later draws submit on this queue and wait for these copies in order.
+            queue.submit([]);
+        }
+        (partitions, pages)
+    }
+
+    fn bind_partition(
+        &self,
+        device: &wgpu::Device,
+        piece_uniforms: &wgpu::Buffer,
+        indices: wgpu::Buffer,
+        (index_count, index_format): (u32, wgpu::IndexFormat),
+        face_colors: wgpu::Buffer,
+        page: usize,
+    ) -> GpuPartition {
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oxy piece partition"),
+            layout: &self.piece_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: piece_uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: face_colors.as_entire_binding() },
+            ],
+        });
+        GpuPartition { page, draw: true, indices, index_count, index_format, face_colors, bind_group }
     }
 
     /// Shadow maps of `size` (or the 1x1 stand-in when no light casts
@@ -1833,20 +2002,13 @@ impl ViewportRenderer {
         let mut instanced = None;
         for item in items {
             let Some(gpu) = self.meshes.get(&item.id) else { continue };
-            if gpu.total_index_count == 0 {
+            if gpu.partitions.is_empty() {
                 continue;
             }
             let Some(count) = self.bind_instances(pass, item, &mut instanced, pipelines) else {
                 continue;
             };
-            pass.set_vertex_buffer(0, gpu.vertices.slice(..));
-            for part in &gpu.partitions {
-                if part.index_count > 0 {
-                    pass.set_bind_group(1, &part.bind_group, &[]);
-                    pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..part.index_count, 0, 0..count);
-                }
-            }
+            gpu.draw_partitions(pass, count, true);
         }
     }
 
@@ -1859,9 +2021,9 @@ impl ViewportRenderer {
         let mut instanced = None;
         for item in items.filter(|i| all_wires || i.wireframe) {
             let Some(gpu) = self.meshes.get(&item.id) else { continue };
-            if gpu.line_index_count == 0 {
+            let Some(part) = gpu.partitions.first().filter(|_| !gpu.line_indices.is_empty()) else {
                 continue;
-            }
+            };
             let Some(count) = self.bind_instances(
                 pass,
                 item,
@@ -1870,10 +2032,16 @@ impl ViewportRenderer {
             ) else {
                 continue;
             };
-            pass.set_bind_group(1, &gpu.wire_bind_group, &[]);
-            pass.set_vertex_buffer(0, gpu.vertices.slice(..));
-            pass.set_index_buffer(gpu.line_indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..gpu.line_index_count, 0, 0..count);
+            pass.set_bind_group(1, &part.bind_group, &[]);
+            for (index, (page, lines)) in gpu.vertices.iter().zip(&gpu.line_indices).enumerate() {
+                if let Some((lines, count_indices)) = lines
+                    && (gpu.residency.is_none() || gpu.partitions[index].draw)
+                {
+                    pass.set_vertex_buffer(0, page.buffer.slice(..));
+                    pass.set_index_buffer(lines.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count_indices, 0, 0..count);
+                }
+            }
         }
     }
 
@@ -1943,7 +2111,7 @@ impl ViewportRenderer {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         let multiple = items.len() > 1;
         for item in items {
-            if let Some(gpu) = self.meshes.get(&item.id) {
+            if let Some(gpu) = self.meshes.get_mut(&item.id) {
                 let flags = [
                     if settings.show_groups { 1.0 } else { 0.0 },
                     // 2 = preview glaze, 1 = active, 0 = inactive (dimmed).
@@ -1980,24 +2148,25 @@ impl ViewportRenderer {
                     };
                     (linear(colors.root), linear(colors.tip.unwrap_or(colors.root)))
                 });
-                queue.write_buffer(
-                    &gpu.piece_uniforms,
-                    0,
-                    bytemuck::bytes_of(&PieceUniforms {
-                        flags,
-                        material,
-                        inactive_color,
-                        glass_tint,
-                        glass_surface,
-                        fur_root,
-                        fur_tip,
-                        matcap_color: self
-                            .piece_matcap_colors
-                            .get(&item.id)
-                            .copied()
-                            .unwrap_or(if item.material == 0 { self.scene_matcap_color } else { [1.0; 4] }),
+                let uniforms = PieceUniforms {
+                    flags,
+                    material,
+                    inactive_color,
+                    glass_tint,
+                    glass_surface,
+                    fur_root,
+                    fur_tip,
+                    matcap_color: self.piece_matcap_colors.get(&item.id).copied().unwrap_or(if item.material == 0 {
+                        self.scene_matcap_color
+                    } else {
+                        [1.0; 4]
                     }),
-                );
+                };
+                let bytes = bytemuck::bytes_of(&uniforms);
+                if gpu.uploaded_piece_uniforms.as_ref().is_none_or(|previous| bytemuck::bytes_of(previous) != bytes) {
+                    queue.write_buffer(&gpu.piece_uniforms, 0, bytes);
+                    gpu.uploaded_piece_uniforms = Some(uniforms);
+                }
             }
         }
 
@@ -2080,7 +2249,7 @@ impl ViewportRenderer {
             let mut instanced = None;
             for item in opaque() {
                 let Some(gpu) = self.meshes.get(&item.id) else { continue };
-                if gpu.total_index_count == 0 || item.preview {
+                if gpu.partitions.is_empty() || item.preview {
                     continue;
                 }
                 let Some(count) = self.bind_instances(
@@ -2091,13 +2260,7 @@ impl ViewportRenderer {
                 ) else {
                     continue;
                 };
-                pass.set_vertex_buffer(0, gpu.vertices.slice(..));
-                for part in &gpu.partitions {
-                    if part.index_count > 0 {
-                        pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..part.index_count, 0, 0..count);
-                    }
-                }
+                gpu.draw_partitions(&mut pass, count, false);
             }
         }
         // With shading off, the matcap pass draws straight into the window
@@ -2381,6 +2544,29 @@ fn rgba(c: [f64; 3]) -> [f32; 4] {
     [c[0] as f32, c[1] as f32, c[2] as f32, 1.0]
 }
 
+fn upload_wire_pages(
+    device: &wgpu::Device,
+    mesh: &Mesh,
+    pages: &[VertexPage],
+    hard: &hard_edges::HardEdges,
+) -> Vec<Option<(wgpu::Buffer, u32)>> {
+    pages
+        .iter()
+        .map(|page| {
+            let lines = wire_lines_for_page(mesh, page.layout.as_deref().map(|layout| (layout, hard)));
+            if lines.is_empty() || lines.len() as u64 * size_of::<[u32; 2]>() as u64 > device.limits().max_buffer_size {
+                return None;
+            }
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("oxy line indices"),
+                contents: bytemuck::cast_slice(&lines),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+            Some((buffer, lines.len() as u32 * 2))
+        })
+        .collect()
+}
+
 /// The wireframe's lines: each visible triangle's edges, leaving out quad
 /// diagonals and edges inside n-gons so the wireframe shows the polygons.
 ///
@@ -2389,36 +2575,122 @@ fn rgba(c: [f64; 3]) -> [f32; 4] {
 /// so quad diagonals wouldn't be recognised and every quad would show as
 /// two triangles (#270). Copies sit where their vertex is, so the lines
 /// look the same.
-fn wire_lines(mesh: &Mesh) -> Vec<[u32; 2]> {
-    let hidden = mesh.any_hidden();
-    let visible = mesh.triangles.iter().enumerate().filter(|&(t, _)| !hidden || !mesh.hidden()[t]).map(|(_, t)| t);
-    let polygons = mesh.quad_count() > 0 || !mesh.ngon_edges().is_empty();
-    let mut lines = Vec::with_capacity(mesh.triangles.len() * if polygons { 2 } else { 3 });
-    for tri in visible {
-        for (u, v) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
-            if !polygons {
-                lines.push([u, v]);
-                continue;
+fn wire_lines_for_page(mesh: &Mesh, page: Option<(&PageLayout, &hard_edges::HardEdges)>) -> Vec<[u32; 2]> {
+    const OMIT: [u32; 2] = [u32::MAX; 2];
+    const PARALLEL_TRIANGLES: usize = 32_768;
+
+    let diagonals = mesh.quad_diagonals_ref();
+    let ngon_edges = mesh.ngon_edges();
+    let polygons = !diagonals.is_empty() || !ngon_edges.is_empty();
+    let faces = page.map_or(0..mesh.triangle_count(), |(layout, _)| layout.faces.clone());
+    let triangle_lines = |face: usize| {
+        let source = mesh.triangles[face];
+        let draw = page.map_or(source, |(layout, hard)| hard.remap(face as u32, source).map(|v| layout.local(v)));
+        [[0, 1], [1, 2], [2, 0]].map(|[i, j]| {
+            let [u, v] = [source[i], source[j]];
+            let edge = [u.min(v), u.max(v)];
+            if polygons && (diagonals.contains(&edge) || ngon_edges.contains(&edge)) {
+                OMIT
+            } else if polygons && u > v {
+                [draw[j], draw[i]]
+            } else {
+                [draw[i], draw[j]]
             }
-            let edge = if u < v { [u, v] } else { [v, u] };
-            if !mesh.is_inner_edge(edge) {
-                lines.push(edge);
-            }
+        })
+    };
+    if faces.len() >= PARALLEL_TRIANGLES && !mesh.any_hidden() {
+        // Indexed collection preserves the draw order and writes each
+        // triangle's three slots into one allocation.
+        let batches: Vec<_> = faces.into_par_iter().map(triangle_lines).collect();
+        let mut lines = batches.into_flattened();
+        if polygons {
+            lines.retain(|&edge| edge != OMIT);
+        }
+        return lines;
+    }
+
+    faces.filter(|&t| !mesh.hidden()[t]).flat_map(triangle_lines).filter(|&edge| edge != OMIT).collect()
+}
+
+fn upload_initial_vertices(
+    device: &wgpu::Device,
+    mesh: &Mesh,
+    lut: &[u32],
+    hard: &hard_edges::HardEdges,
+) -> wgpu::Buffer {
+    let count = hard.vertex_count();
+    let buffer = new_vertex_buffer(device, count);
+    if count != 0 {
+        {
+            let mut mapped = buffer.slice(..).get_mapped_range_mut().expect("mapped vertex buffer");
+            pack_initial_vertices(mesh, lut, hard, mapped.slice(..));
+        }
+        buffer.unmap();
+    }
+    buffer
+}
+
+fn new_vertex_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oxy vertices"),
+        size: count as u64 * size_of::<GpuVertex>() as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: count != 0,
+    })
+}
+
+fn dirty_vertex_runs(mesh: &Mesh, dirty: &[u32]) -> Vec<std::ops::Range<usize>> {
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    for &c in dirty {
+        let r = mesh.chunks[c as usize].vertices.clone();
+        if r.is_empty() {
+            continue;
+        }
+        let (start, end) = (r.start as usize, r.end as usize);
+        match runs.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => runs.push(start..end),
         }
     }
-    lines
+    runs
 }
 
-fn upload_wire_lines(device: &wgpu::Device, mesh: &Mesh, enabled: bool) -> (wgpu::Buffer, u32) {
-    let lines = if enabled { wire_lines(mesh) } else { Vec::new() };
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("oxy line indices"),
-        contents: if lines.is_empty() { &[0u8; 8] } else { bytemuck::cast_slice(&lines) },
-        usage: wgpu::BufferUsages::INDEX,
+fn detach_vertices(device: &wgpu::Device, queue: &wgpu::Queue, current: &mut Arc<wgpu::Buffer>) {
+    if Arc::strong_count(current) == 1 {
+        return;
+    }
+    let size = current.size();
+    let vertices = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oxy detached vertices"),
+        size,
+        usage: current.usage(),
+        mapped_at_creation: false,
     });
-    (buffer, lines.len() as u32 * 2)
+    let mut encoder =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("oxy copy shared vertices") });
+    encoder.copy_buffer_to_buffer(current, 0, &vertices, 0, size);
+    // Submit before queuing dirty writes to the copy.
+    queue.submit([encoder.finish()]);
+    *current = Arc::new(vertices);
 }
 
+fn pack_initial_vertices(
+    mesh: &Mesh,
+    lut: &[u32],
+    hard: &hard_edges::HardEdges,
+    mut staging: wgpu::WriteOnly<'_, [u8]>,
+) {
+    const STRIDE: usize = size_of::<GpuVertex>();
+    pack_vertex_run(mesh, 0, lut, staging.slice(..mesh.vertex_count() * STRIDE));
+    for (i, fan) in hard.fans.iter().enumerate() {
+        let mut packed = vertex(mesh, fan.vertex as usize, lut);
+        packed.normal = hard.normal(mesh, i).to_array();
+        let start = fan.gpu as usize * STRIDE;
+        staging.slice(start..start + STRIDE).copy_from_slice(bytemuck::bytes_of(&packed));
+    }
+}
+
+#[cfg(test)]
 fn gpu_vertices(mesh: &Mesh, lut: &[u32], hard: &hard_edges::HardEdges) -> Vec<GpuVertex> {
     let mut vertices: Vec<_> = (0..mesh.vertex_count()).into_par_iter().map(|i| vertex(mesh, i, lut)).collect();
     for (i, fan) in hard.fans.iter().enumerate() {
@@ -2432,6 +2704,29 @@ fn gpu_vertices(mesh: &Mesh, lut: &[u32], hard: &hard_edges::HardEdges) -> Vec<G
         }
     }
     vertices
+}
+
+fn pack_vertex_run(mesh: &Mesh, start: usize, lut: &[u32], staging: wgpu::WriteOnly<'_, [u8]>) {
+    const STRIDE: usize = size_of::<GpuVertex>();
+    const VERTICES_PER_BATCH: usize = 16 * 1024;
+    // Fixed-size write-only slots can be sent to Rayon workers. Only their handles
+    // are collected here; the vertices go straight into the mapped upload.
+    if staging.len() > 4 * VERTICES_PER_BATCH * STRIDE {
+        let (batches, tail) = staging.into_chunks::<{ VERTICES_PER_BATCH * STRIDE }>();
+        let batches: Vec<_> = batches.into_iter().collect();
+        let tail_start = start + batches.len() * VERTICES_PER_BATCH;
+        batches.into_par_iter().enumerate().for_each(|(i, batch)| {
+            pack_vertex_run(mesh, start + i * VERTICES_PER_BATCH, lut, batch.into());
+        });
+        pack_vertex_run(mesh, tail_start, lut, tail);
+        return;
+    }
+    let (slots, remainder) = staging.into_chunks::<STRIDE>();
+    debug_assert!(remainder.is_empty());
+    for (offset, slot) in slots.into_iter().enumerate() {
+        let vertex = vertex(mesh, start + offset, lut);
+        slot.write(*bytemuck::bytes_of(&vertex).first_chunk::<STRIDE>().unwrap());
+    }
 }
 
 fn vertex(mesh: &Mesh, i: usize, lut: &[u32]) -> GpuVertex {
@@ -2464,6 +2759,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn initial_vertex_staging_matches_regular_and_split_vertices() {
+        let lut = [group_color(0), group_color(1)];
+        for (mut mesh, split) in
+            [(oxy_mesh::primitives::quad_sphere(110, 1.0), false), (oxy_mesh::primitives::cube(2, 1.0), true)]
+        {
+            mesh.mask[2] = 0.3;
+            mesh.color[2] = glam::Vec3::new(0.2, 0.4, 0.8);
+            let mut groups = vec![0; mesh.triangle_count()];
+            groups[0] = 1;
+            mesh.set_groups(groups);
+            let hard = hard_edges::HardEdges::find(&mesh, hard_edges::DEFAULT_SPLIT_ANGLE_DEG);
+            assert_eq!(!hard.is_empty(), split);
+            let expected = gpu_vertices(&mesh, &lut, &hard);
+            let mut staged = vec![0; expected.len() * size_of::<GpuVertex>()];
+            pack_initial_vertices(&mesh, &lut, &hard, wgpu::WriteOnly::from_mut(&mut staged));
+            assert_eq!(staged, bytemuck::cast_slice(&expected));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter with primitive index support"]
+    fn exact_face_colors_fit_device_limits_across_multiple_partitions() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        if !adapter.features().contains(wgpu::Features::PRIMITIVE_INDEX) {
+            eprintln!("Skipping exact face colors on an adapter without primitive index support");
+            return;
+        }
+        const FACES: usize = 8192;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::PRIMITIVE_INDEX,
+            required_limits: wgpu::Limits {
+                max_storage_buffer_binding_size: (FACES * size_of::<u32>()) as u64,
+                ..adapter.limits()
+            },
+            ..Default::default()
+        }))
+        .unwrap();
+        let mut renderer = ViewportRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut mesh = oxy_mesh::primitives::plane(105, 2.0);
+        let tri_count = mesh.triangle_count();
+        assert!((2 * FACES..3 * FACES).contains(&tri_count));
+        mesh.set_groups((0..tri_count).map(|t| (t % 2 + t / FACES) as u32).collect());
+        renderer.sync(&device, &queue, 1, &mut mesh, 180.0, false);
+        let partition_sizes = |renderer: &ViewportRenderer| {
+            renderer.meshes[&1].partitions.iter().map(|p| p.index_count as usize / 3).collect::<Vec<_>>()
+        };
+        assert_eq!(partition_sizes(&renderer), [FACES, FACES, tri_count - 2 * FACES]);
+        mesh.set_hidden((0..tri_count).map(|t| (FACES..2 * FACES).contains(&t)).collect());
+        renderer.sync(&device, &queue, 1, &mut mesh, 180.0, false);
+        assert_eq!(partition_sizes(&renderer), [FACES, tri_count - 2 * FACES]);
+        mesh.set_groups(vec![12; tri_count]);
+        renderer.sync(&device, &queue, 1, &mut mesh, 180.0, false);
+        assert_eq!(partition_sizes(&renderer), [tri_count - FACES], "a uniform color needs one storage entry");
+        mesh.set_hidden(vec![true; tri_count]);
+        renderer.sync(&device, &queue, 1, &mut mesh, 180.0, true);
+        assert!(partition_sizes(&renderer).is_empty());
+        assert!(renderer.meshes[&1].line_indices.iter().all(Option::is_none));
+    }
+
+    #[test]
     #[ignore = "requires a wgpu adapter"]
     fn editable_duplicates_share_gpu_buffers_until_edited() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -2479,20 +2835,20 @@ mod tests {
         mesh.set_groups((0..mesh.triangle_count()).map(|t| (t % 3) as u32).collect());
         let angle = DEFAULT_SPLIT_ANGLE_DEG;
         renderer.sync(&device, &queue, 1, &mut mesh, angle, true);
-        let original_vertices = Arc::clone(&renderer.meshes[&1].vertices);
+        let original_vertices = Arc::clone(&renderer.meshes[&1].vertices[0].buffer);
         let mut copy = mesh.clone_for_viewport();
         renderer.sync(&device, &queue, 1, &mut mesh, angle, true);
         assert_eq!(renderer.sync(&device, &queue, 2, &mut copy, angle, true), 0);
 
         let source = &renderer.meshes[&1];
         let duplicate = &renderer.meshes[&2];
-        assert!(Arc::ptr_eq(&source.vertices, &original_vertices));
+        assert!(Arc::ptr_eq(&source.vertices[0].buffer, &original_vertices));
         drop(original_vertices);
-        assert!(Arc::ptr_eq(&source.vertices, &duplicate.vertices));
+        assert!(Arc::ptr_eq(&source.vertices[0].buffer, &duplicate.vertices[0].buffer));
         assert!(!source.hard.is_empty(), "the test needs split vertices");
         assert!(Arc::ptr_eq(&source.hard, &duplicate.hard));
         assert_eq!(source.partitions[0].indices, duplicate.partitions[0].indices);
-        assert_eq!(source.face_colors, duplicate.face_colors);
+        assert_eq!(source.partitions[0].face_colors, duplicate.partitions[0].face_colors);
         assert_eq!(source.line_indices, duplicate.line_indices);
         assert_ne!(source.piece_uniforms, duplicate.piece_uniforms);
         assert_ne!(source.partitions[0].bind_group, duplicate.partitions[0].bind_group);
@@ -2506,11 +2862,11 @@ mod tests {
         renderer.sync(&device, &queue, 2, &mut copy, angle, true);
         let source = &renderer.meshes[&1];
         let duplicate = &renderer.meshes[&2];
-        assert!(!Arc::ptr_eq(&source.vertices, &duplicate.vertices));
+        assert!(!Arc::ptr_eq(&source.vertices[0].buffer, &duplicate.vertices[0].buffer));
         assert_eq!(source.partitions[0].indices, duplicate.partitions[0].indices);
-        assert_eq!(source.face_colors, duplicate.face_colors);
+        assert_eq!(source.partitions[0].face_colors, duplicate.partitions[0].face_colors);
 
-        let size = source.vertices.size();
+        let size = source.vertices[0].buffer.size();
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("read both duplicate buffers"),
             size: size * 2,
@@ -2518,8 +2874,8 @@ mod tests {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(&source.vertices, 0, &readback, 0, size);
-        encoder.copy_buffer_to_buffer(&duplicate.vertices, 0, &readback, size, size);
+        encoder.copy_buffer_to_buffer(&source.vertices[0].buffer, 0, &readback, 0, size);
+        encoder.copy_buffer_to_buffer(&duplicate.vertices[0].buffer, 0, &readback, size, size);
         queue.submit([encoder.finish()]);
         let (send, receive) = std::sync::mpsc::channel();
         let slice = readback.slice(..);
@@ -2539,22 +2895,26 @@ mod tests {
         let shared_bytes = renderer.mesh_buffer_profile().bytes;
         let mut third = mesh.clone_for_viewport();
         renderer.sync(&device, &queue, 4, &mut third, angle, false);
-        assert!(Arc::ptr_eq(&renderer.meshes[&1].vertices, &renderer.meshes[&4].vertices));
-        assert_eq!(renderer.meshes[&4].line_index_count, 0);
-        assert!(renderer.meshes[&1].line_index_count > 0);
+        assert!(Arc::ptr_eq(&renderer.meshes[&1].vertices[0].buffer, &renderer.meshes[&4].vertices[0].buffer));
+        assert!(renderer.meshes[&4].line_indices.is_empty());
+        assert!(renderer.meshes[&1].line_indices[0].is_some());
 
         // Changing only the source's paint must also detach it. Index and
         // face storage stay shared until a face edit changes the layout.
         mesh.color[0] = glam::Vec3::Y;
         mesh.mark_dirty(0);
         renderer.sync(&device, &queue, 1, &mut mesh, angle, true);
-        assert!(!Arc::ptr_eq(&renderer.meshes[&1].vertices, &renderer.meshes[&4].vertices));
-        assert_eq!(renderer.meshes[&1].face_colors, renderer.meshes[&4].face_colors);
-        let extra = renderer.meshes[&4].piece_uniforms.size() + renderer.meshes[&4].line_indices.size();
+        assert!(!Arc::ptr_eq(&renderer.meshes[&1].vertices[0].buffer, &renderer.meshes[&4].vertices[0].buffer));
+        assert_eq!(renderer.meshes[&1].partitions[0].face_colors, renderer.meshes[&4].partitions[0].face_colors);
+        let extra = renderer.meshes[&4].piece_uniforms.size();
         assert_eq!(renderer.mesh_buffer_profile().bytes, shared_bytes + extra + size);
         third.set_groups(vec![9; third.triangle_count()]);
         renderer.sync(&device, &queue, 4, &mut third, angle, false);
-        assert_ne!(renderer.meshes[&1].face_colors, renderer.meshes[&4].face_colors);
+        if renderer.exact_face_colors {
+            assert_ne!(renderer.meshes[&1].partitions[0].face_colors, renderer.meshes[&4].partitions[0].face_colors);
+        } else {
+            assert_ne!(renderer.meshes[&1].group_lut, renderer.meshes[&4].group_lut);
+        }
 
         copy.set_hidden((0..copy.triangle_count()).map(|t| t == 0).collect());
         renderer.sync(&device, &queue, 2, &mut copy, angle, true);
@@ -2565,14 +2925,14 @@ mod tests {
         // adopt that copy's allocation without losing its own identity.
         mesh.mark_all_dirty();
         renderer.sync(&device, &queue, 1, &mut mesh, angle, false);
-        let superseded = Arc::clone(&renderer.meshes[&1].vertices);
+        let superseded = Arc::clone(&renderer.meshes[&1].vertices[0].buffer);
         let mut another_copy = mesh.clone_for_viewport();
         renderer.sync(&device, &queue, 3, &mut another_copy, angle, false);
         renderer.sync(&device, &queue, 1, &mut mesh, angle, false);
-        assert!(Arc::ptr_eq(&renderer.meshes[&1].vertices, &renderer.meshes[&3].vertices));
-        assert!(!Arc::ptr_eq(&superseded, &renderer.meshes[&3].vertices));
+        assert!(Arc::ptr_eq(&renderer.meshes[&1].vertices[0].buffer, &renderer.meshes[&3].vertices[0].buffer));
+        assert!(!Arc::ptr_eq(&superseded, &renderer.meshes[&3].vertices[0].buffer));
         renderer.retain(|id| id != 1);
-        assert_eq!(renderer.meshes[&3].vertices.size(), size);
+        assert_eq!(renderer.meshes[&3].vertices[0].buffer.size(), size);
 
         // Measure the resident vertex and triangle index allocations on a dense sphere.
         let mut dense = oxy_mesh::primitives::icosphere(8, 1.0);
@@ -2598,23 +2958,37 @@ mod tests {
         println!("Duplicate sync took {elapsed:?}, adding {} bytes", after.bytes - before.bytes);
         let source = &renderer.meshes[&10];
         let duplicate = &renderer.meshes[&11];
-        assert!(Arc::ptr_eq(&source.vertices, &duplicate.vertices));
+        assert!(Arc::ptr_eq(&source.vertices[0].buffer, &duplicate.vertices[0].buffer));
         assert_eq!(source.partitions.len(), duplicate.partitions.len());
         assert!(source.partitions.iter().zip(&duplicate.partitions).all(|(a, b)| a.indices == b.indices));
-        let vertices = source.vertices.size();
+        let vertices = source.vertices[0].buffer.size();
         let indices: u64 = source.partitions.iter().map(|part| part.indices.size()).sum();
         assert!(source.partitions.len() > 1);
-        assert_eq!(
-            unshared,
-            vertices + indices + source.face_colors.size() + source.line_indices.size() + source.piece_uniforms.size()
-        );
-        println!("Face colors {} bytes", source.face_colors.size());
+        // Both uploads of the ungrouped sphere reuse the renderer's default color.
+        assert!(source.partitions.iter().all(|part| part.face_colors == renderer.default_face_colors));
+        assert_eq!(unshared, vertices + indices + source.piece_uniforms.size());
         println!(
             "{} triangles: shared {} bytes of vertex buffers and {} bytes of index buffers",
             dense.triangle_count(),
             vertices,
             indices,
         );
+    }
+
+    #[test]
+    fn dirty_vertex_staging_matches_regular_vertex_bytes() {
+        let mut mesh = oxy_mesh::primitives::quad_sphere(32, 1.0);
+        mesh.mask[8] = 0.35;
+        mesh.color[8] = glam::Vec3::new(0.21, 0.42, 0.84);
+        mesh.set_groups(vec![1; mesh.triangle_count()]);
+        let lut = [0, group_color(1)];
+        let start = 5;
+        for count in [20, 4096] {
+            let mut staging = vec![0; count * std::mem::size_of::<GpuVertex>()];
+            pack_vertex_run(&mesh, start, &lut, wgpu::WriteOnly::from_mut(staging.as_mut_slice()));
+            let expected: Vec<_> = (start..start + count).map(|i| vertex(&mesh, i, &lut)).collect();
+            assert_eq!(staging, bytemuck::cast_slice::<_, u8>(&expected));
+        }
     }
 
     fn validate(name: &str, src: &str) {
@@ -2663,7 +3037,7 @@ mod tests {
         // indices), but its wireframe is still 12 edges, no diagonals.
         let cube = oxy_mesh::primitives::cube(1, 1.0);
         assert!(cube.quad_count() > 0);
-        let lines = wire_lines(&cube);
+        let lines = wire_lines_for_page(&cube, None);
         let mut unique: Vec<[u32; 2]> = lines.iter().map(|&[a, b]| [a.min(b), a.max(b)]).collect();
         unique.sort();
         unique.dedup();
