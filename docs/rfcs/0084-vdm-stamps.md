@@ -42,7 +42,7 @@ With Living strokes enabled, capture the signed map, camera up vector and
 angle alongside the stamp sample and settings. Saving stroke data embeds
 the map in the existing OXSR v14 recipe format. Replay needs no external
 file. Edit size, strength, invert and falloff without changing the original
-placement. The active brush map is session-only. As with other stroke
+placement. Save a brush preset to reuse the active map in another session. As with other stroke
 recipes, the memory budget limits how many maps remain editable.
 
 ## Acceptance
@@ -54,6 +54,27 @@ recipes, the memory budget limits how many maps remain editable.
   and an X-mirrored stamp.
 - Confirm preview cancel restores the mesh and commit is one Undo step.
 - Reject invalid input while keeping the previously loaded map.
+
+## Portable presets
+
+With **VDM stamp** active, open **Brush > Presets…**. Use **Save current
+brush** to keep the stamp in the library or **Export current…** to share
+it directly. Right-click a saved stamp for **Export to a file…**. Use
+**Import file…** to load it and add it to the receiving library. The map
+travels with the settings, including radius, strength, falloff, focal
+shift and pressure curves. Placement and rotation come from each new drag.
+
+Stable and Beta use the same binary `.oxbrush` format for VDM stamps.
+The eight bytes `OXYVDM1\n` precede three little-endian u32 values
+giving the UTF-8 settings length in bytes, width and height. The usual
+text settings (up to 64 KiB) are followed by one signed RGB triple per
+pixel in row order, each channel a little-endian f32. Dimensions follow
+the EXR limits above. The reader checks the file length, Draw brush and
+finite vectors before applying the preset. No EXR path is required.
+
+Ordinary presets keep their existing text format and one-line codes.
+Codes cannot carry a displacement map, so VDM brushes offer file sharing
+only. This feature does not change project or Living Stroke formats.
 
 ## Baking a sculpted plane
 

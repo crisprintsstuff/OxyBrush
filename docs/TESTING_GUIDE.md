@@ -216,6 +216,14 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## Portable VDM presets
+
+1. Load a copy of a signed RGB EXR with **Stroke > Load VDM EXR…**. Set a distinctive size, strength, falloff and pressure curve. Stamp a dense mesh once, record the result and undo.
+2. Open **Brush > Presets…**. Enter a name, use **Export current…**, then **Save current brush**. Right-click the saved preset and try **Export to a file…** too.
+3. Remove the EXR copy. Start with an empty test library on another profile or machine. Use **Import file…** on the exported `.oxbrush`. Check Draw, VDM stamp, the map dimensions and all edited settings. Repeat the stamp at the same location, pressure and camera angle. Check sideways motion as well as height.
+4. Duplicate and rename the imported brush. Remove the exported test file, restart, select the duplicate and stamp again. Switching to an ordinary preset should restore its own stroke mode and one-line sharing.
+5. Try importing a truncated copy. Expect an error without any change to the active brush or the library.
+
 ## VDM baking
 
 1. Add a Plane with 64 segments. In **Stroke > Bake VDM**, capture its flat

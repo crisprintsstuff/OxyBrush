@@ -1,6 +1,8 @@
 //! Brush presets: a brush's settings saved under a name, to reuse and share.
 //!
-//! A preset is plain data (never code), stored as small `key = value` text
+//! Desktop VDM files wrap the settings and signed pixels in a binary
+//! envelope. Text and brush codes carry settings only.
+//! Other presets are stored as small `key = value` text
 //! (`.oxbrush` files) or as a one-line **brush code** for pasting into a
 //! chat or forum post:
 //!
@@ -53,8 +55,10 @@ pub struct BrushPreset {
     pub noise_scale: f32,
     /// Crease brush: pinch intensity factor (0.0 = groove only, 0.3 = default, 1.0 = sharp pinch).
     pub crease_pinch: f32,
-    /// "freehand", "space", "line" or "stamp" (interpreted by the app).
+    /// "freehand", "space", "line", "stamp" or "vdm-stamp" with an embedded map.
     pub stroke_mode: String,
+    /// Embedded signed vectors for portable desktop VDM presets.
+    pub vdm: Option<std::sync::Arc<crate::vdm::VdmMap>>,
     /// Stabilizer distance in points (0 = off).
     pub stabilizer_pt: f32,
     /// Pressure curve exponent (1 = linear).
@@ -102,6 +106,7 @@ impl BrushPreset {
             noise_scale: 3.0,
             crease_pinch: 0.3,
             stroke_mode: "freehand".into(),
+            vdm: None,
             stabilizer_pt: 0.0,
             pressure_gamma: 1.0,
             alpha: None,
@@ -214,7 +219,9 @@ impl BrushPreset {
             p.smooth_mode = get("smooth_mode").and_then(SmoothMode::from_key).unwrap_or_default();
         }
         p.pressure_curves = PRESSURE_CURVE_KEYS.map(|key| get(key).and_then(parse_pressure_shape));
-        if let Some(x) = num("radius_pt", 1.0..=1000.0) {
+        // A stamp sized on the model can span the full model-radius range.
+        let radius_range = if get("stroke_mode") == Some("vdm-stamp") { 0.5..=5000.0 } else { 1.0..=1000.0 };
+        if let Some(x) = num("radius_pt", radius_range) {
             p.radius_pt = x;
         }
         if let Some(x) = num("strength", 0.0..=kind.max_strength()) {
@@ -550,6 +557,19 @@ mod tests {
         g.gravity = 0.4;
         assert_eq!(BrushPreset::from_text(&g.to_text()).unwrap().gravity, 0.4);
         assert_eq!(BrushPreset::from_text("brush = clay\ngravity = 3").unwrap().gravity, 0.0);
+    }
+
+    #[test]
+    fn vdm_settings_preserve_model_sized_radii_without_activating_an_empty_stamp() {
+        for radius in [0.5, 1500.25, 5000.0] {
+            let mut stamp = BrushPreset::new("Scale", BrushKind::Draw);
+            stamp.radius_pt = radius;
+            stamp.stroke_mode = "vdm-stamp".into();
+            let settings = BrushPreset::from_text(&stamp.to_text()).unwrap();
+            assert_eq!(settings.radius_pt, radius);
+            assert_eq!(settings.stroke_mode, "freehand");
+            assert!(settings.vdm.is_none());
+        }
     }
 
     #[test]
