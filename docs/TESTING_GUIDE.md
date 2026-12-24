@@ -172,7 +172,10 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 1. **Smooth.** Type 4.00 into the Smooth strength field, compare Standard and Surface on a bumpy sphere, then hold Shift with another brush to use the saved settings.
 2. **Retopology.** Mirror a Contour or Strokes patch across X. Extend the cage with Draw strip from an open border, adjust Width and Segments, then Apply. Use Edge slide and check Undo and Redo.
 3. **Fur.** Grow a coat and try Grab, Smooth, Pinch, Scissors, Razor, and Extend under Materials > Fur. Tighten spacing, regenerate, save, and reopen. Check that local lengths survive rebind and print bake.
-4. **Saved cameras.** Create a shot from View > Saved cameras, set a portrait output size, check Camera view, and export PNG. Reopen the project and verify the same framing and pixel dimensions.
+4. **Saved cameras.** Create a shot from View > Saved cameras, set a portrait output size and enter Camera view. Drag and scroll with **Move camera** off and verify the shot stays still. Turn it on and try the following checks.
+   - Orbit with a left drag. Pan and zoom with your navigation bindings and the view strip. Try Shift+MMB and Ctrl+MMB in the middle-button preset. Undo and redo a long drag in one step.
+   - Zoom an orthographic shot and check the frame height changes. Return to perspective and check the focal length. Export a PNG, save and reopen the project, then compare framing and pixel dimensions.
+   - Switch shots or press Escape and return to Camera view. Check the camera is locked again and the sculpt view has stayed in place. Switching to split view should exit Camera view.
 5. **Cloth Filter.** Change Gravity from zero to 0.07. The Gravity and resistance controls should stay in place as the first effect activates.
 
 ## 4.5.0 smoke test

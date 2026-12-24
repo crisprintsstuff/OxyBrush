@@ -1,6 +1,8 @@
 //! Presentation camera controls and the raster camera gate (RFC 0066).
 
-use crate::editor::Editor;
+use crate::editor::{Drag, Editor};
+use crate::keymap::NavAction;
+use glam::Vec2;
 use oxy_doc::cameras::{MAX_OUTPUT_SIDE, MAX_SHOTS, Shot};
 use oxy_history::Step;
 use oxy_render::Camera;
@@ -55,7 +57,60 @@ impl Editor {
     pub(crate) fn set_shot_view(&mut self, enabled: bool) {
         self.finish_shot_edit();
         self.pointer_up();
+        self.movable_shot = None;
         self.shot_view = enabled && self.can_view_shot() && self.scene.cameras.active().is_some();
+    }
+
+    pub(crate) fn shot_unlocked(&self) -> bool {
+        self.viewing_shot().is_some_and(|shot| self.movable_shot == Some(shot.id))
+    }
+
+    pub(crate) fn shot_navigation(&self) -> Option<NavAction> {
+        self.viewing_shot()?;
+        match self.drag {
+            Drag::Orbit => Some(NavAction::Orbit),
+            Drag::Pan => Some(NavAction::Pan),
+            Drag::Zoom => Some(NavAction::Zoom),
+            _ => None,
+        }
+    }
+
+    /// Both viewport and strip drags use physical pixels relative to the output frame.
+    pub(crate) fn drag_shot(&mut self, action: NavAction, delta: Vec2) -> bool {
+        if delta == Vec2::ZERO || !self.shot_unlocked() {
+            return false;
+        }
+        let Some(mut shot) = self.viewing_shot().cloned() else { return false };
+        let mut camera = raster_camera(&shot);
+        match action {
+            NavAction::Orbit => {
+                camera.orbit(delta);
+                shot.yaw = camera.yaw;
+                shot.pitch = camera.pitch;
+            }
+            NavAction::Pan => {
+                camera.pan(delta, shot.gate(self.canvas_full)[3].max(1.0));
+                shot.target = camera.target;
+            }
+            NavAction::Zoom => {
+                let sign = if self.keymap.zoom_drag_down_in { 1.0 } else { -1.0 };
+                self.zoom_shot(sign * delta.y / self.pixels_per_point.max(0.1) * 0.05, true);
+                return true;
+            }
+        }
+        self.change_shot(shot, true);
+        true
+    }
+
+    pub(crate) fn zoom_shot(&mut self, steps: f32, dragging: bool) {
+        let Some(mut shot) = self.viewing_shot().cloned() else { return };
+        let mut camera = raster_camera(&shot);
+        camera.zoom(steps);
+        if shot.orthographic {
+            shot.ortho_height = (shot.ortho_height * camera.distance / shot.distance).clamp(0.001, 1_000_000.0);
+        }
+        shot.distance = camera.distance;
+        self.change_shot(shot, dragging);
     }
 
     pub(crate) fn shot_render(&self, canvas: [f32; 4]) -> Option<(Camera, [f32; 4])> {
@@ -116,6 +171,7 @@ impl Editor {
         let Some(id) = self.scene.cameras.active().map(|shot| shot.id) else { return };
         self.finish_shot_edit();
         let previous = self.scene.cameras.clone();
+        self.movable_shot = None;
         self.scene.cameras.shots.retain(|shot| shot.id != id);
         self.scene.cameras.selected = self.scene.cameras.shots.first().map(|shot| shot.id);
         self.history.record("Remove camera", Step::Cameras { previous });
@@ -196,6 +252,7 @@ fn controls(ui: &mut egui::Ui, ed: &mut Editor) {
     if selected != shot.id {
         ed.finish_shot_edit();
         let previous = ed.scene.cameras.clone();
+        ed.movable_shot = None;
         ed.scene.cameras.selected = Some(selected);
         ed.history.record("Select camera", Step::Cameras { previous });
         return;
@@ -211,6 +268,16 @@ fn controls(ui: &mut egui::Ui, ed: &mut Editor) {
     });
     if ed.scene.cameras.active().is_none_or(|active| active.id != shot.id) {
         return;
+    }
+    if ed.viewing_shot().is_some() {
+        let mut unlocked = ed.shot_unlocked();
+        if ui
+            .checkbox(&mut unlocked, "Move camera")
+            .on_hover_text("Orbit, pan or zoom this saved camera with your viewport controls")
+            .changed()
+        {
+            ed.movable_shot = unlocked.then_some(shot.id);
+        }
     }
     let name_id = ui.make_persistent_id(("shot_name", ed.documents[ed.active_document].id, shot.id));
     let mut name = ui.data(|data| data.get_temp::<String>(name_id)).unwrap_or_else(|| shot.name.clone());

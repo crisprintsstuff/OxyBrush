@@ -63,6 +63,8 @@ pub struct Document {
     // Camera & View
     pub camera: Camera,
     pub(crate) shot_view: bool,
+    /// Only the explicitly unlocked camera can move. Never saved with the shot.
+    pub(crate) movable_shot: Option<u32>,
     pub(crate) shot_edit_before: Option<oxy_doc::cameras::ShotCameras>,
     pub(crate) snap_orbit: Option<(f32, f32)>,
     /// Camera for the inactive split-view pane ([RFC 0054](../../../docs/rfcs/0054-split-view.md)).
@@ -340,6 +342,7 @@ impl Document {
             proxies: Default::default(),
             camera,
             shot_view: false,
+            movable_shot: None,
             shot_edit_before: None,
             snap_orbit: None,
             camera_other: camera,
