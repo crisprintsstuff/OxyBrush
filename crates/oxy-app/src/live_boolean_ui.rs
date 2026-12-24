@@ -609,7 +609,8 @@ mod tests {
         setup.tools[0].operation = Operation::Intersection;
         setup.resolution = 32;
         schedule(&mut ed);
-        move_tool(&mut ed, tool, 0.2);
+        // Both moves change the combined width within the preview spacing tolerance.
+        move_tool(&mut ed, tool, 0.1);
         wait(&mut ed);
         assert_eq!(
             viewport_setup(&ed).and_then(|setup| setup.base),
@@ -631,12 +632,17 @@ mod tests {
         assert_eq!(ed.scene.pieces.len(), 2, "an outdated preview cannot be baked");
         schedule(&mut ed);
         wait(&mut ed);
-        let updated = ed.preview_mesh_mut().unwrap().bounds();
+        let preview = ed.preview_mesh_mut().unwrap();
+        let updated = preview.bounds();
+        let positions = preview.positions.clone();
+        let triangles = preview.triangles.clone();
         assert!(updated.extent().x > first.extent().x + 0.1);
         let original_tool = ed.scene.pieces[1].mesh.positions.clone();
 
         bake(&mut ed);
         assert_eq!(ed.scene.pieces.len(), 3);
+        assert_eq!(ed.scene.active().mesh.positions, positions);
+        assert_eq!(ed.scene.active().mesh.triangles, triangles);
         assert_eq!(ed.scene.active().mesh.bounds().center(), updated.center());
         assert!(ed.scene.active().mesh.bounds().extent().abs_diff_eq(updated.extent(), 1e-6));
         assert!(!ed.scene.pieces[0].visible && !ed.scene.pieces[1].visible);
