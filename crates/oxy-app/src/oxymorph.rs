@@ -411,6 +411,8 @@ fn variant(name: String, src: &Piece, mesh: Mesh) -> Piece {
         symmetry_center: src.symmetry_center,
         symmetry: src.symmetry,
         material: src.material.clone(),
+        render_material: src.render_material,
+        render_textures: src.render_textures.clone(),
         ..Piece::new(name, mesh)
     }
 }

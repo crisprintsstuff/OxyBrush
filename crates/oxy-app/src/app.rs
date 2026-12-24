@@ -192,6 +192,10 @@ enum DialogReply {
         doc_id: u64,
         path: Option<PathBuf>,
     },
+    LoadRenderTexture {
+        request: crate::shot_preview::TextureRequest,
+        texture: Option<Result<oxy_mesh::render_material::RenderTexture, String>>,
+    },
     SavedShot {
         label: &'static str,
         result: Option<Result<PathBuf, String>>,
@@ -2121,6 +2125,21 @@ impl App {
                     path,
                 });
             }
+            UiAction::LoadRenderTexture(request) => {
+                if self.dialog_active {
+                    return;
+                }
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_title(request.label())
+                    .add_filter("Texture", &["png", "jpg", "jpeg"]);
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.pick_file(), move |path| DialogReply::LoadRenderTexture {
+                    request,
+                    texture: path.map(|path| request.load(&path)),
+                });
+            }
             UiAction::SaveShot(output) => {
                 use crate::shot_preview::RenderOutput;
                 if self.dialog_active {
@@ -2338,6 +2357,10 @@ impl App {
                 DialogReply::ExportScreenshot { format, source, path: Some(path) } => match format.export_path(path) {
                     Ok(path) => self.screenshot_request = Some(crate::snapshot::Request { path, format, source }),
                     Err(e) => self.editor.status = e,
+                },
+                DialogReply::LoadRenderTexture { request, texture: Some(result) } => match result {
+                    Ok(texture) => request.apply(&mut self.editor, Some(texture)),
+                    Err(error) => self.editor.status = format!("Could not load the render texture: {error}"),
                 },
                 DialogReply::SavedShot { label, result: Some(result) } => {
                     self.editor.status = match result {

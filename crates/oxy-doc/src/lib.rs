@@ -71,6 +71,8 @@ pub struct Piece {
     /// The matcap the piece is shown with, if not the scene's: `preset:KEY`
     /// (a built-in matcap) or `custom:NAME` (a matcap the user loaded).
     pub material: Option<String>,
+    pub render_material: oxy_mesh::render_material::RenderMaterial,
+    pub render_textures: oxy_mesh::render_material::RenderTextures,
     pub matcap_color: Option<viewport::MatcapColor>,
     /// Surface instances on this piece (RFC 0022): copies of other pieces
     /// placed on its surface, written as the `INST` section.
@@ -335,6 +337,8 @@ impl Piece {
             curve: None,
             strokes: None,
             material: None,
+            render_material: Default::default(),
+            render_textures: Default::default(),
             matcap_color: None,
             instancers: Vec::new(),
             fur: None,
@@ -431,6 +435,8 @@ impl Piece {
                     curve: None,
                     strokes: None,
                     material: self.material.clone(),
+                    render_material: self.render_material,
+                    render_textures: self.render_textures.clone(),
                     matcap_color: self.matcap_color,
                     instancers: Vec::new(),
                     fur: self.fur.clone(),
@@ -456,6 +462,8 @@ impl Piece {
                 curve: self.curve.clone(),
                 strokes: None,
                 material: self.material.clone(),
+                render_material: self.render_material,
+                render_textures: self.render_textures.clone(),
                 matcap_color: self.matcap_color,
                 instancers: Vec::new(),
                 fur: self.fur.clone(),
@@ -501,6 +509,8 @@ pub struct PieceData {
     pub strokes: Option<SavedStrokes>,
     /// The `MATL` section: the piece's viewport material key.
     pub material: Option<String>,
+    pub render_material: oxy_mesh::render_material::RenderMaterial,
+    pub render_textures: oxy_mesh::render_material::RenderTextures,
     pub matcap_color: Option<viewport::MatcapColor>,
     /// The `INST` section: surface instances. Filled in by
     /// [`Scene::to_data`], which knows the pieces' places in the list.
@@ -638,6 +648,8 @@ impl PieceData {
             curve: self.curve,
             strokes,
             material: self.material,
+            render_material: self.render_material,
+            render_textures: self.render_textures,
             matcap_color: self.matcap_color,
             instancers: Vec::new(),
             fur,
