@@ -7658,6 +7658,7 @@ fn presets_popup(ui: &mut Ui, ed: &mut Editor) {
             ui.add(egui::Image::new((t.id(), egui::vec2(24.0, 24.0))));
             let label = if starred { format!("★ {}", p.name) } else { p.name.clone() };
             let tip = tips::preset_tip(p.kind.label(), p.radius_pt, p.strength, p.alpha.as_deref());
+            let tip = if p.vdm.is_some() { format!("{tip}\nIncludes VDM map") } else { tip };
             let r = tips::hover(ui.add(egui::Button::selectable(false, label)), tip);
             if r.clicked() {
                 *apply = Some(p.clone());
@@ -7677,7 +7678,7 @@ fn presets_popup(ui: &mut Ui, ed: &mut Editor) {
                     *fav_toggle = Some(p.name.clone());
                     *actions = None;
                 }
-                if tips::hover(ui.button("Copy brush code"), plain::PRESET_COPY).clicked() {
+                if p.vdm.is_none() && tips::hover(ui.button("Copy brush code"), plain::PRESET_COPY).clicked() {
                     *copy = Some(p.to_code());
                     *actions = None;
                 }
@@ -7809,7 +7810,17 @@ fn presets_popup(ui: &mut Ui, ed: &mut Editor) {
         if tips::hover(ui.button("Import file…"), plain::PRESET_IMPORT).clicked() {
             ed.request_import_preset = true;
         }
-        if tips::hover(ui.button("Copy current as code"), plain::PRESET_COPY).clicked() {
+        if ed.stroke_mode == StrokeMode::VdmStamp {
+            if tips::hover(ui.button("Export current…"), plain::PRESET_EXPORT).clicked() {
+                let label = if name.trim().is_empty() {
+                    ed.vdm_stamp.as_ref().map_or("VDM stamp", |v| v.name.as_str())
+                } else {
+                    name.trim()
+                }
+                .to_owned();
+                ed.request_export_preset = ed.portable_preset(&label);
+            }
+        } else if tips::hover(ui.button("Copy current as code"), plain::PRESET_COPY).clicked() {
             copy = Some(ed.capture_preset(ed.brush_kind.label()).to_code());
         }
     });
@@ -10915,6 +10926,23 @@ mod tests {
         click_at(&mut ed, &ctx, confirm);
         assert_eq!(ed.strength(kind), kind.default_strength());
         assert!(!ed.confirm_reset_brushes);
+    }
+
+    #[test]
+    fn vdm_current_brush_offers_file_export_instead_of_a_lossy_code() {
+        let mut ed = Editor::default();
+        ed.show_welcome = false;
+        let map = oxy_sculpt::vdm::VdmMap::new([2, 2], vec![glam::Vec3::NEG_X; 4]).unwrap();
+        ed.set_vdm_stamp(crate::vdm_import::Loaded { name: "Teeth".into(), map: map.into() });
+        let ctx = egui::Context::default();
+        let presets = widgets_labelled(&mut ed, &ctx, "Presets…")[0].center();
+        click_at(&mut ed, &ctx, presets);
+        assert!(widgets_labelled(&mut ed, &ctx, "Copy current as code").is_empty());
+        let export = widgets_labelled(&mut ed, &ctx, "Export current…")[0].center();
+        click_at(&mut ed, &ctx, export);
+        let preset = ed.request_export_preset.as_ref().unwrap();
+        assert_eq!(preset.name, "Teeth");
+        assert_eq!(preset.vdm.as_ref().unwrap().vectors(), &[glam::Vec3::NEG_X; 4]);
     }
 
     #[test]

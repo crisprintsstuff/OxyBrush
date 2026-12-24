@@ -4196,6 +4196,7 @@ impl Editor {
             noise_scale: self.noise_scale,
             crease_pinch: self.crease_pinch,
             stroke_mode: self.stroke_mode.key().into(),
+            vdm: None,
             stabilizer_pt: self.stabilizer_pt,
             pressure_gamma: self.pressure_gamma,
             alpha: self.alpha.and_then(|i| self.alphas.get(i)).map(|a| a.name.clone()),
@@ -4226,6 +4227,10 @@ impl Editor {
         self.apply_brush_controls(p);
         *self.gravity_mut(p.kind) = p.gravity;
         self.pressure_gamma = p.pressure_gamma;
+        if let Some(map) = &p.vdm {
+            self.vdm_stamp = Some(crate::vdm_import::Loaded { name: p.name.clone(), map: map.clone() });
+            self.stroke_mode = StrokeMode::VdmStamp;
+        }
         self.status = format!("Brush preset: {}", p.name);
         self.alpha = match &p.alpha {
             None => None,
@@ -4256,8 +4261,23 @@ impl Editor {
             self.status = "Give the preset a name first".into();
             return;
         }
-        let preset = self.capture_preset(name);
-        self.add_preset(preset);
+        if let Some(preset) = self.portable_preset(name) {
+            self.add_preset(preset);
+        }
+    }
+
+    /// Attach pixels only to library and file presets. Brush looks and
+    /// application preferences also capture settings, but never embed maps.
+    pub(crate) fn portable_preset(&mut self, name: &str) -> Option<oxy_sculpt::BrushPreset> {
+        let mut preset = self.capture_preset(name);
+        if self.stroke_mode == StrokeMode::VdmStamp {
+            let Some(vdm) = &self.vdm_stamp else {
+                self.status = "Load a VDM EXR before saving this preset".into();
+                return None;
+            };
+            preset.vdm = Some(vdm.map.clone());
+        }
+        Some(preset)
     }
 
     /// Add a preset (from a code or file) to the library.
@@ -14518,6 +14538,108 @@ mod tests {
         crate::vdm_bake::start(&mut ed, request, stale_path.clone());
         assert!(ed.job.is_none());
         assert!(!stale_path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn vdm_file_restores_settings_and_identical_stamps_without_the_exr() {
+        use image::{ExtendedColorType, ImageEncoder, codecs::openexr::OpenExrEncoder};
+        let root = std::env::temp_dir().join(format!("oxy-vdm-portable-{}", std::process::id()));
+        let source = root.join("source");
+        let library = root.join("library");
+        std::fs::create_dir_all(&source).unwrap();
+        let exr = source.join("source.exr");
+        let export = root.join("portable.oxbrush");
+        let pixels: Vec<_> = [
+            -1.125_f32, 0.125, 0.5, 0.25, -0.75, 1.25, 0.0, 0.4, -0.5, 0.2, -0.1, 0.4, -0.1, 0.5, -0.75, 0.1, 0.3, 0.2,
+        ]
+        .into_iter()
+        .flat_map(f32::to_ne_bytes)
+        .collect();
+        let mut buf = std::io::Cursor::new(Vec::new());
+        OpenExrEncoder::new(&mut buf).write_image(&pixels, 3, 2, ExtendedColorType::Rgb32F).unwrap();
+        std::fs::write(&exr, buf.into_inner()).unwrap();
+
+        let flat = primitives::quad_sphere(64, 1.0);
+        let stamp = |ed: &mut Editor| {
+            ed.scene.active_mut().mesh = flat.clone();
+            ed.camera.snap(0.0, 0.0);
+            *ed.symmetry_mut_for_test() = Symmetry::default();
+            center(ed);
+            ed.set_pointer_pressure(Some(0.72));
+            ed.pointer_down(PointerButton::Primary);
+            ed.pointer_released();
+            let positions = ed.scene.active().mesh.positions.clone();
+            assert!(positions != flat.positions);
+            positions
+        };
+        let mut original = editor();
+        original.preset_dir = Some(source.clone());
+        original.set_vdm_stamp(crate::vdm_import::load(&exr).unwrap());
+        original.brush_radius_pt = 57.75;
+        original.falloff = Falloff::Sharp;
+        original.focal_shift = -0.25;
+        original.spacing = 0.31;
+        original.front_faces_only = true;
+        original.pressure_radius = true;
+        original.pressure_strength = true;
+        original.pressure_gamma = 1.2;
+        original.set_brush_pressure_curve(0, Some([0.2, 0.35, 0.8, 0.95]));
+        *original.strength_mut(BrushKind::Draw) = 0.74;
+        original.save_preset("Chisel");
+        crate::presets::write_file(&original.presets[0], &export).unwrap();
+        let expected = stamp(&mut original);
+        let settings = original.presets[0].clone();
+        drop(original);
+        std::fs::remove_dir_all(&source).unwrap();
+
+        let mut imported = editor();
+        imported.preset_dir = Some(library.clone());
+        let preset = crate::presets::read_file(&export).unwrap();
+        assert_eq!(preset, settings);
+        imported.apply_preset(&preset);
+        imported.add_preset(preset);
+        assert_eq!(imported.portable_preset("Chisel").unwrap(), settings);
+        assert!(stamp(&mut imported) == expected);
+        imported.duplicate_preset("Chisel", "Copy");
+        imported.rename_preset("Copy", "Spare");
+        imported.delete_preset("Chisel");
+        drop(imported);
+        std::fs::remove_file(&export).unwrap();
+        let mut restarted = editor();
+        let saved = crate::presets::load_all(&library);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Spare");
+        restarted.apply_preset(&saved[0]);
+        assert!(stamp(&mut restarted) == expected);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn vdm_preset_restores_the_saved_map_without_the_original_exr() {
+        let mut ed = editor();
+        let vector = Vec3::new(-0.6, 0.2, 0.3);
+        let map = oxy_sculpt::vdm::VdmMap::new([2, 2], vec![vector; 4]).unwrap();
+        ed.set_vdm_stamp(crate::vdm_import::Loaded { name: "removed.exr".into(), map: map.into() });
+        ed.brush_radius_pt = 67.0;
+        ed.falloff = Falloff::Constant;
+        ed.save_preset("Scales");
+        let dir = std::env::temp_dir().join(format!("oxy-vdm-preset-{}", std::process::id()));
+        let path = crate::presets::save(&dir, &ed.presets[0]).unwrap();
+        crate::presets::rename(&dir, "Scales", "Scale Stamp").unwrap();
+        assert!(!path.exists());
+        let preset = crate::presets::load_all(&dir).pop().unwrap();
+        let mut reopened = editor();
+        reopened.apply_preset(&preset);
+        assert_eq!(reopened.stroke_mode, StrokeMode::VdmStamp);
+        assert_eq!(reopened.brush_radius_pt, 67.0);
+        assert_eq!(reopened.falloff, Falloff::Constant);
+        let vdm = reopened.vdm_stamp.as_ref().unwrap();
+        assert_eq!(vdm.name, "Scale Stamp");
+        assert_eq!(vdm.map.vectors(), &[vector; 4]);
+        reopened.apply_preset(&oxy_sculpt::BrushPreset::new("Ordinary Draw", BrushKind::Draw));
+        assert_eq!(reopened.stroke_mode, StrokeMode::Freehand);
+        assert!(reopened.portable_preset("Ordinary").unwrap().vdm.is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
