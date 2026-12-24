@@ -17674,6 +17674,60 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_fur_guide_point_is_undoable_and_survives_reopening() {
+        use oxy_mesh::fur::{Coat, Settings};
+
+        let mut e = editor();
+        let piece = e.scene.active_mut();
+        let settings = Settings { length: 0.5, ..Settings::for_span(2.0) };
+        piece.fur = Some(Arc::new(Coat::generate(&piece.mesh.to_data(), settings)));
+        e.brush_radius_pt = 80.0;
+        e.toggle_fur_lock_picker();
+        let center = e.camera.project(Vec3::ZERO, e.canvas_size()).unwrap();
+        e.pointer = Some(center);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_up();
+        // Lay the lock first so the three handles separate on the screen.
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(center + Vec2::new(48.0, 8.0));
+        e.pointer_up();
+        e.toggle_fur_lock_points();
+        let piece = e.scene.active();
+        let before = piece.fur.clone().unwrap();
+        let guide = before.lock_guide(&piece.mesh, 0).unwrap();
+        let handle = e.camera.project(guide[1], e.canvas_size()).unwrap();
+        e.pointer = Some(handle);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(handle - Vec2::X * 18.0);
+        e.cancel_drag();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&before));
+        e.pointer_moved(handle);
+        e.pointer_down(PointerButton::Primary);
+        e.pointer_moved(handle + Vec2::new(8.0, -4.0));
+        e.pointer_moved(handle + Vec2::new(25.0, -17.0));
+        e.pointer_up();
+        let after = e.scene.active().fur.clone().unwrap();
+        assert!(!after.locks[0].points.is_empty());
+        assert_eq!(before.roots, after.roots);
+        assert_eq!(before.locks[0].direction, after.locks[0].direction);
+        assert_eq!(e.history.undo_labels().last(), Some("Move fur guide point"));
+        e.undo();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&before));
+        e.redo();
+        assert_eq!(e.scene.active().fur.as_ref(), Some(&after));
+        let path = std::env::temp_dir().join(format!("oxy-curved-guide-{}.oxb", std::process::id()));
+        format::save(&e.scene_data(), &path).unwrap();
+        let reopened = Scene::from_data(format::load(&path).unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let restored = reopened.active().fur.as_ref().unwrap();
+        assert_eq!(restored.locks, after.locks);
+        let expected = after.lock_guide(&e.scene.active().mesh, 0).unwrap();
+        let actual = restored.lock_guide(&reopened.active().mesh, 0).unwrap();
+        assert_eq!(actual.len(), expected.len());
+        assert!(actual.iter().zip(expected).all(|(a, b)| a.distance(b) < 1e-5));
+    }
+
+    #[test]
     fn fur_color_changes_are_undoable_without_replacing_the_coat() {
         use oxy_mesh::fur::{Coat, Colors, Settings};
 
@@ -17878,6 +17932,7 @@ mod tests {
         let hit = oxy_mesh::RayHit { point: Vec3::Z, normal: Vec3::Z, t: 1.0, triangle: 0 };
         let index = coat.add_lock(mesh, hit, 0.35).unwrap();
         assert!(coat.lay_lock(mesh, index, Vec2::ZERO, Vec3::X, 0.35));
+        assert!(coat.move_lock_point(index, 1, Vec2::new(0.3, -0.4)));
         e.scene.active_mut().fur = Some(Arc::new(coat));
         e.remesh_active();
         wait_job(&mut e);
@@ -17902,8 +17957,9 @@ mod tests {
         assert!(rebound.groom.as_ref().unwrap().is_combed());
         assert!(rebound.roots.len() >= paused.roots.len() * 9 / 10);
         assert_eq!(rebound.locks.len(), 1);
-        let [base, tip] = rebound.lock_guide(&piece.mesh, index).unwrap();
-        assert!((tip - base).dot(Vec3::X) > 0.0);
+        assert_eq!(rebound.locks[index].points, paused.locks[index].points);
+        let guide = rebound.lock_guide(&piece.mesh, index).unwrap();
+        assert!((*guide.last().unwrap() - guide[0]).dot(Vec3::X) > 0.0);
         assert_eq!(piece.mesh.triangles, triangles);
         reopened.undo();
         assert_eq!(reopened.scene.active().fur.as_ref(), Some(&paused));

@@ -363,7 +363,11 @@ impl Change {
                         + coat
                             .locks
                             .iter()
-                            .map(|lock| std::mem::size_of_val(lock) + std::mem::size_of_val(&*lock.roots))
+                            .map(|lock| {
+                                std::mem::size_of_val(lock)
+                                    + std::mem::size_of_val(&*lock.roots)
+                                    + std::mem::size_of_val(lock.points.as_slice())
+                            })
                             .sum::<usize>()
                         + coat.rebind_source.as_deref().map_or(0, std::mem::size_of_val)
                         + coat.lengths.as_deref().map_or(0, std::mem::size_of_val)
@@ -1041,6 +1045,9 @@ mod tests {
         let index = coat.add_lock(&mesh, hit, 0.35).unwrap();
         let lock = &coat.locks[index];
         assert_eq!(bytes(&coat) - before, std::mem::size_of_val(lock) + lock.roots.len() * 4);
+        let plain = bytes(&coat);
+        coat.insert_lock_point(index, 1).unwrap();
+        assert_eq!(bytes(&coat) - plain, std::mem::size_of_val(coat.locks[index].points.as_slice()));
     }
 
     #[test]

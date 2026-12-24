@@ -4,6 +4,7 @@ use super::Editor;
 use glam::{Vec2, Vec3};
 use oxy_mesh::fur::{Coat, Influence};
 use oxy_mesh::{Aabb, Mesh};
+use std::ops::Range;
 
 #[derive(Clone, Copy)]
 pub(super) enum Target {
@@ -13,12 +14,13 @@ pub(super) enum Target {
 
 pub(super) struct StrandPaths {
     paths: Vec<Path>,
+    points: Vec<Vec3>,
     target_count: usize,
     pub(super) layer: Option<Layer>,
 }
 
 struct Path {
-    points: [Vec3; super::PROFILE.len()],
+    points: Range<usize>,
     bounds: Aabb,
     target: StrandTarget,
 }
@@ -46,24 +48,26 @@ impl Layer {
 impl StrandPaths {
     pub(super) fn new(coat: &Coat, mesh: &Mesh, target: Target) -> Self {
         let mut paths = Vec::with_capacity(coat.roots.len());
+        let mut points = Vec::with_capacity(coat.roots.len() * 4);
         let groom = coat.groom.as_ref();
         let target_count = match target {
             Target::Guides => groom.map_or(0, |groom| groom.guide_roots.len()),
             Target::Lengths => coat.roots.len(),
         };
-        for (root, transform) in coat.strand_transforms(mesh) {
+        for strand in coat.strands(mesh) {
             let target = match target {
                 Target::Guides => {
-                    let Some(groom) = groom else { continue };
+                    let Some((groom, root)) = groom.zip(strand.groom_root) else { continue };
                     StrandTarget::Guides(groom.influences[root])
                 }
-                Target::Lengths => StrandTarget::Root(root),
+                Target::Lengths => StrandTarget::Root(strand.root),
             };
-            let points = super::PROFILE.map(|(height, _)| transform.transform_point3(super::centerline(height)));
-            let bounds = Aabb::from_points(points);
-            paths.push(Path { points, bounds, target });
+            let start = points.len();
+            points.extend(strand.points.iter().map(|&point| oxy_mesh::fur::guide_position(strand.transform, point)));
+            let bounds = Aabb::from_points(points[start..].iter().copied());
+            paths.push(Path { points: start..points.len(), bounds, target });
         }
-        Self { paths, layer: None, target_count }
+        Self { paths, points, layer: None, target_count }
     }
 
     pub(super) fn pick(&self, ed: &Editor, pixel: Vec2) -> Option<Layer> {
@@ -82,7 +86,7 @@ impl StrandPaths {
         };
         let mut best: Option<(f32, f32, Vec3)> = None;
         for path in &self.paths {
-            let points = &path.points;
+            let points = &self.points[path.points.clone()];
             let mut from = project(points[0]);
             for pair in points.windows(2) {
                 let to = project(pair[1]);
@@ -128,8 +132,10 @@ impl StrandPaths {
             if path.bounds.min.cmpgt(max).any() || path.bounds.max.cmplt(min).any() {
                 continue;
             }
-            let distance_sq =
-                path.points.windows(2).map(|p| segment_distance_sq(from, to, p[0], p[1])).fold(limit, f32::min);
+            let distance_sq = self.points[path.points.clone()]
+                .windows(2)
+                .map(|p| segment_distance_sq(from, to, p[0], p[1]))
+                .fold(limit, f32::min);
             if distance_sq >= limit {
                 continue;
             }
