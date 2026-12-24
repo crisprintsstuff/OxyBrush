@@ -48,6 +48,20 @@ Optional: check your download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS
 3. Save and reopen the `.oxb` with Living strokes enabled. Check both layer names, strengths and eye toggles. Change the original and verify the copy stays put.
 4. Repeat on a piece with subdivision levels.
 
+## Freehand and Space strokes
+
+1. Enable Living strokes. Select Draw with no alpha and 0.15 spacing on a dense mesh.
+2. Choose **Stroke > Mode > Freehand**. Make a slow pass and a fast flick while varying pressure. Freehand can widen the spacing under load and should stop at pen-up.
+3. Switch to **Space**. Repeat the flick. The brush should fill the path, even if it needs more frames after release. Move the pen away while hovering and check that the stroke stays on the original path.
+4. Undo once and redo once. Replay the recorded recipe on the original surface. Compare the geometry, especially near the ends of the stroke. Save a Space preset and load it again.
+5. Save an `.oxb` immediately after a Space stroke and reopen it with Living strokes enabled. Check the full stroke and its editable recipe.
+
+The following optional desktop editor test uses synthetic pressure on 1M and 10M triangle spheres. Run it separately on a machine with memory for multiple mesh copies.
+
+```sh
+cargo test --locked -p oxy-app --bin oxybrush freehand_and_space_dense_mesh -- --ignored --nocapture
+```
+
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.

@@ -87,8 +87,8 @@ commands! {
     NewEmpty => "New empty scene", "", "Start over with no pieces, and build the scene up with Insert Primitive, import and the rest. You are asked before unsaved work is discarded.";
     Undo => "Undo", "Ctrl+Z", "Undo the last change.";
     Redo => "Redo", "Ctrl+Shift+Z", "Put back the last change you undid.";
-    ReplayLastStroke => "Replay last stroke", "", "Stamp the Freehand stroke you just made again, without undoing it. One undo step. Works while that stroke's recipe is still available on the active piece (not after remesh or dynamic detail). Edit as curve reshapes it instead.";
-    LastStrokeAsCurve => "Edit last stroke as curve", "", "Take back the stroke you just made and reopen its path as an editable curve with the same brush: drag its points, change size and strength along it, then Enter applies it. Works on Freehand strokes, right after you make them.";
+    ReplayLastStroke => "Replay last stroke", "", "Stamp the Freehand or Space stroke you just made again, without undoing it. One undo step. Works while that stroke's recipe is still available on the active piece (not after remesh or dynamic detail). Edit as curve reshapes it instead.";
+    LastStrokeAsCurve => "Edit last stroke as curve", "", "Take back the stroke you just made and reopen its path as an editable curve with the same brush: drag its points, change size and strength along it, then Enter applies it. Works on Freehand and Space strokes, right after you make them.";
     LastStrokeAsCurveMove => "Use last stroke as Curve Move curve", "", "Take back the stroke you just made and use its path as a Curve Move curve, to bend and move the part along it.";
     LastStrokeAsTube => "Use last stroke as tube path", "", "Take back the stroke you just made and draw a tube along its path, added to the same piece. Shape it, then Enter adds it.";
     UndoPiece => "Undo on this piece", "Ctrl+Alt+Z", "Undo the last change to the active piece only, even if you changed other pieces since.";
@@ -616,7 +616,8 @@ pub fn falloff_tip(f: Falloff) -> &'static str {
 pub fn stroke_tip(mode: crate::editor::StrokeMode) -> &'static str {
     use crate::editor::StrokeMode;
     match mode {
-        StrokeMode::Freehand => "Dabs follow the pointer.",
+        StrokeMode::Freehand => "Follow the pointer with a limited number of dabs per update.",
+        StrokeMode::Space => "Preserve dab spacing along the full path. Fast strokes can finish after release.",
         StrokeMode::Line => "Drag a straight line. The stroke is applied when you release.",
         StrokeMode::Stamp => {
             "Drag out one stamp, shown as you drag: distance sets the size, direction the rotation. A click stamps at the brush size. As strong as a short stroke."
@@ -768,7 +769,7 @@ pub mod plain {
     #[allow(dead_code)]
     pub const HIGH_CONTRAST: &str = "Stronger borders and brighter text.";
     pub const UI_SCALE: &str = "Make the whole interface larger or smaller.";
-    pub const LAST_STROKE: &str = "Reopen the Freehand stroke you just made: as an editable curve, as a Curve Move curve, or as a tube path. The stroke is taken back first.";
+    pub const LAST_STROKE: &str = "Reopen the Freehand or Space stroke you just made: as an editable curve, as a Curve Move curve, or as a tube path. The stroke is taken back first.";
     pub const DEFORM_AXIS: &str = "Which axes this deformer uses. Several can be on at once.";
     pub const DEFORM_MIRROR: &str =
         "Flip the whole piece across the X, Y or Z plane through its middle. Needs no mask and nothing hidden.";
@@ -853,7 +854,7 @@ pub mod plain {
     pub const LINK_SEND: &str = "These objects came from another app. Click to send them back: it updates the same objects (keeping their UVs and modifiers when you didn't change the topology), and adds pieces you made here as new objects.";
     pub const LINK_SEND_CLOSE: &str = "Send everything back to the other app, then close this document.";
     pub const LINK_BADGE: &str = "This document came from OxyCharacter. Click to send it back (File > Send back to OxyCharacter); OxyCharacter picks up the changes.";
-    pub const HOLD_TO_CURVE: &str = "While drawing a Freehand stroke, hold the pen or mouse still for a moment: the stroke becomes an editable curve. Keep moving to extend it, then drag its points, and press Enter (or start the next stroke) to apply it.";
+    pub const HOLD_TO_CURVE: &str = "While drawing a Freehand or Space stroke, hold the pen or mouse still for a moment: the stroke becomes an editable curve. Keep moving to extend it, then drag its points, and press Enter (or start the next stroke) to apply it.";
     pub const HOLD_TO_CURVE_ASK: &str =
         "Ask \"Edit this stroke as a curve?\" when you hold still, instead of switching right away.";
     pub const HOLD_YES: &str = "Turn the stroke into an editable curve (Enter).";
@@ -1002,7 +1003,7 @@ pub mod plain {
     pub const SCENE_UNIT: &str = "How big one scene unit is, in millimetres (25.4 for inches). The same scale as the 3D print window. The starting sphere is 2 units across.";
     pub const SECTION_LAYERS: &str = "Sculpt layers of the active piece (with Living strokes on): pick the layer new strokes go into, fade, hide or delete a whole layer, and open the full stroke list.";
     pub const SECTION_BRUSH: &str = "Size, strength and the options for the current brush.";
-    pub const SECTION_STROKE: &str = "How a drag becomes dabs: freehand, a straight line, or one stamp.";
+    pub const SECTION_STROKE: &str = "Choose a stroke mode and adjust spacing and pen pressure.";
     pub const SECTION_ALPHA: &str = "A grayscale image that shapes each dab.";
     pub const SECTION_SYMMETRY: &str = "Mirror a stroke to the other side, or repeat it around an axis.";
     pub const SECTION_TOPOLOGY: &str = "Subdivision levels, remesh and decimate.";
@@ -1046,7 +1047,8 @@ pub mod plain {
     pub const UPDATE_BUTTON: &str = "Open the update details.";
     pub const FALLOFF: &str = "How the effect fades from the center of the brush to its edge.";
     pub const FOCAL_SHIFT: &str = "Moves the middle of the falloff. Left keeps more of the brush at full strength (firmer); right fades sooner (softer). The inner ring of the cursor follows it.";
-    pub const STROKE_MODE: &str = "Freehand follows the pointer. Line draws straight. Stamp drags out one dab.";
+    pub const STROKE_MODE: &str =
+        "Freehand follows the pointer. Space fills the path. Line draws straight. Stamp drags out one dab.";
     pub const ALPHA_MENU: &str = "Pick an alpha image, or none for a plain circle.";
     pub const AGENT_ENABLED: &str =
         "Let a program on this computer sculpt with you. Off by default. Nothing is sent off this machine.";

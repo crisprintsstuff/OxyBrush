@@ -82,10 +82,13 @@ StrokeRecipe {
 }
 ```
 
-- **Spacing under load:** the dab budget widens spacing when dabs are slow,
-  so the dabs depend on how fast the machine was. The recipe records the
-  spacing scale each sample was applied with, and a replay uses it instead
-  of measuring time.
+- **Spacing under load:** the live dab budget can widen spacing slightly.
+  If the cap would leave a long Freehand segment unfinished, the stroke
+  spreads the available dabs through the newest sample and advances without
+  queueing more work. In Space, the subsequent redraws can finish the same segment
+  with its original pressure and normal. The undo step is committed when
+  the pending dabs are complete. Each recipe records the spacing, strength,
+  and dab cap actually used so older recipes replay with their saved caps.
 - **Size:** a few hundred samples of 28 bytes, small next to the stroke's
   stored changes. It's kept on the stroke's record and saved in a new
   skippable `.oxb` section, `STRI`, after `STRK`. Older versions skip it

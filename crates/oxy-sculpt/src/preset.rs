@@ -53,7 +53,7 @@ pub struct BrushPreset {
     pub noise_scale: f32,
     /// Crease brush: pinch intensity factor (0.0 = groove only, 0.3 = default, 1.0 = sharp pinch).
     pub crease_pinch: f32,
-    /// "freehand", "line" or "stamp" (interpreted by the app).
+    /// "freehand", "space", "line" or "stamp" (interpreted by the app).
     pub stroke_mode: String,
     /// Stabilizer distance in points (0 = off).
     pub stabilizer_pt: f32,
@@ -265,7 +265,7 @@ impl BrushPreset {
         if let Some(x) = num("crease_pinch", 0.0..=2.0) {
             p.crease_pinch = x;
         }
-        if let Some(m) = get("stroke_mode").filter(|m| ["freehand", "line", "stamp"].contains(m)) {
+        if let Some(m) = get("stroke_mode").filter(|m| ["freehand", "space", "line", "stamp"].contains(m)) {
             p.stroke_mode = m.into();
         }
         if let Some(x) = num("stabilizer_pt", 0.0..=500.0) {
