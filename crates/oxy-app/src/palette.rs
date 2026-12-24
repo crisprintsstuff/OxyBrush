@@ -427,6 +427,19 @@ fn commands_always(ed: &Editor) -> Vec<Entry> {
         cmd(ed, Cmd::Guide, "help manual documentation", |e| e.guide.open = true),
         cmd(ed, Cmd::Welcome, "help start", |e| e.show_welcome = true),
         Entry {
+            label: "Theme: Atelier".into(),
+            detail: String::new(),
+            keywords: "theme style workspace tabs sculpt retopology paint materials presentation appearance",
+            tooltip: "Switch to Atelier with workspace tabs and contextual tools".into(),
+            act: Act::Run(|e| {
+                e.theme = crate::settings::ThemePreset::Atelier;
+                e.theme_mix = Default::default();
+                e.high_contrast = false;
+                e.status = "Theme: Atelier".into();
+            }),
+            cmd: None,
+        },
+        Entry {
             label: "Theme: Sculptor".into(),
             detail: String::new(),
             keywords: "theme style dark sculptor clay charcoal tactile cards sliders appearance",
