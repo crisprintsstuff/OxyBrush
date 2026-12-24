@@ -64,6 +64,12 @@ pub(crate) fn update_copy(
     let mut report = snapshot(ed, renderer.mesh_buffer_profile(), device.limits().max_buffer_size);
     if let Some(timing) = timing {
         timing.write_report(ed, &mut report);
+        if let Some(piece) = ed.scene.try_active()
+            && piece.multires.is_some()
+            && ViewportRenderer::needs_viewport_pages(device, &piece.mesh)
+        {
+            timing.dense.write_report(&mut report, crate::navigation_preview::Revision::of(ed.id, piece));
+        }
         if let Some(allocator) = device.generate_allocator_report() {
             let _ = writeln!(
                 report,
@@ -168,8 +174,8 @@ fn mib(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }
 
-/// Only sample presented camera changes on the same view and mesh. Stable
-/// has no progressive page reloads and needs no extra redraw to end a sample.
+/// Sample camera changes on every mesh and record the detail reload stages
+/// separately for dense multiresolution pieces.
 #[derive(Clone, Copy, PartialEq)]
 struct View {
     document: u64,
@@ -198,6 +204,7 @@ impl View {
 
 #[derive(Default)]
 pub(crate) struct Navigation {
+    pub(crate) dense: crate::navigation_timing::Profiler,
     view: Option<View>,
     camera: oxy_render::Camera,
     samples: std::collections::VecDeque<Duration>,

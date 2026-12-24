@@ -14,7 +14,7 @@ mod modeling;
 mod reference;
 mod residency;
 pub use residency::MeshView;
-use residency::{PageCache, ResidentSync};
+use residency::{PageCache, PageUploadBudget, ResidentSync};
 mod vertex_pages;
 #[cfg(test)]
 mod vertex_pages_tests;
@@ -36,6 +36,8 @@ use oxy_mesh::Mesh;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -569,6 +571,7 @@ impl GpuMesh {
 }
 
 pub struct ViewportRenderer {
+    page_upload_wait_ns: Option<AtomicU64>,
     pipeline: wgpu::RenderPipeline,
     pipeline_culled: wgpu::RenderPipeline,
     wireframe_pipeline: wgpu::RenderPipeline,
@@ -1303,6 +1306,7 @@ impl ViewportRenderer {
             bind_group,
             piece_layout,
             matcap,
+            page_upload_wait_ns: None,
             meshes: HashMap::new(),
             instance_sets: HashMap::new(),
             depth: None,
@@ -1479,6 +1483,76 @@ impl ViewportRenderer {
         view: MeshView<'_>,
         budget: u64,
     ) -> usize {
+        self.sync_with_upload_limit(
+            device,
+            queue,
+            id,
+            mesh,
+            view,
+            PageUploadBudget { cache_bytes: budget, max_new_pages: usize::MAX, pending: None },
+        )
+    }
+
+    /// For a caller that displays its own complete preview while
+    /// the full mesh has visible pages pending. Returns the pending count.
+    pub fn sync_view_step(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u64,
+        mesh: &mut Mesh,
+        view: MeshView<'_>,
+        max_new_pages: std::num::NonZeroUsize,
+    ) -> usize {
+        let mut pending = 0;
+        self.sync_with_upload_limit(
+            device,
+            queue,
+            id,
+            mesh,
+            view,
+            PageUploadBudget {
+                cache_bytes: residency::PAGE_CACHE_BYTES,
+                max_new_pages: max_new_pages.get(),
+                pending: Some(&mut pending),
+            },
+        );
+        pending
+    }
+
+    /// Whether an ordinary world-space view would page this mesh.
+    pub fn needs_viewport_pages(device: &wgpu::Device, mesh: &Mesh) -> bool {
+        residency::should_page(mesh, device.limits().max_buffer_size, residency::PAGE_CACHE_BYTES)
+    }
+
+    /// Enable timing for uploads on this renderer. Disabled by default.
+    pub fn set_page_upload_profiling(&mut self, enabled: bool) {
+        self.page_upload_wait_ns = enabled.then(AtomicU64::default);
+    }
+
+    /// Time spent submitting uploads and waiting for earlier batches since
+    /// the last read. Copies can overlap staging on the CPU.
+    pub fn take_page_upload_wait(&self) -> Duration {
+        self.page_upload_wait_ns
+            .as_ref()
+            .map_or(Duration::ZERO, |ns| Duration::from_nanos(ns.swap(0, Ordering::Relaxed)))
+    }
+
+    /// Resident and known detail pages for one mesh.
+    pub fn resident_page_counts(&self, id: u64) -> Option<(usize, usize)> {
+        let mesh = self.meshes.get(&id)?;
+        Some((mesh.vertices.len(), mesh.residency.as_ref()?.page_count()))
+    }
+
+    fn sync_with_upload_limit(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u64,
+        mesh: &mut Mesh,
+        view: MeshView<'_>,
+        upload: PageUploadBudget<'_>,
+    ) -> usize {
         let MeshView { split_angle_deg, wireframe, frustums } = view;
         let split_angle_deg = hard_edges::clamp_split_angle(split_angle_deg);
         let want_wireframe = wireframe && mesh.triangle_count() <= MAX_WIREFRAME_TRIANGLES;
@@ -1490,7 +1564,7 @@ impl ViewportRenderer {
             g.topology_version == topology && g.face_version == faces && (g.split_angle - split_angle_deg).abs() <= 1e-3
         };
         let stream = (!frustums.is_empty() || cached.is_some_and(|g| g.residency.is_some()))
-            && residency::should_page(mesh, device.limits().max_buffer_size, budget);
+            && residency::should_page(mesh, device.limits().max_buffer_size, upload.cache_bytes);
         let rebuild = cached.is_none_or(|g| !layout_matches(g) || g.residency.is_some() != stream);
         let reusable =
             share.filter(|_| rebuild || cached.is_some_and(|g| g.viewport_share != share)).and_then(|share| {
@@ -1604,7 +1678,7 @@ impl ViewportRenderer {
                 queue,
                 id,
                 mesh,
-                ResidentSync { views: frustums, wireframe: want_wireframe, budget, reused },
+                ResidentSync { views: frustums, wireframe: want_wireframe, upload, reused },
             );
         }
         let gpu = self.meshes.get_mut(&id).expect("cached mesh");
@@ -1813,9 +1887,13 @@ impl ViewportRenderer {
             {
                 // Keep mapped staging bounded while overlapping the transfer
                 // of the previous batch with CPU packing of the next one.
+                let measurement = self.page_upload_wait_ns.as_ref().map(|ns| (ns, Instant::now()));
                 let submitted = queue.submit([]);
                 if let Some(previous) = previous_upload.replace(submitted) {
                     let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(previous), timeout: None });
+                }
+                if let Some((ns, start)) = measurement {
+                    ns.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 }
                 pending_bytes = 0;
             }
@@ -1824,7 +1902,11 @@ impl ViewportRenderer {
             && pending_bytes > 0
         {
             // Later draws submit on this queue and wait for these copies in order.
+            let measurement = self.page_upload_wait_ns.as_ref().map(|ns| (ns, Instant::now()));
             queue.submit([]);
+            if let Some((ns, start)) = measurement {
+                ns.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            }
         }
         (partitions, pages)
     }

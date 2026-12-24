@@ -246,6 +246,26 @@ including any waits during redraw. Idle frames are excluded. A change of
 mesh, tab, pane or viewport size starts a fresh sample. A GPU allocator
 snapshot is included when the graphics backend exposes it.
 
+### Progressive navigation
+
+1. Launch with `--profile-navigation`. Open a dense subdivided piece in
+   one shaded viewport. Check **Help > Copy performance report** for
+   tracked pages. The piece needs a lower level with at most 350,000
+   vertices and 350,000 triangles.
+2. Start with **Preferences > General > Progressive preview for dense
+   sculpts** off. Zoom in, orbit, then zoom out. Pause and copy the report.
+   Turn the setting on, wait for the preview to build and repeat on the
+   same mesh at the same window size. Compare first coarse frame, full
+   detail after the last movement, page counts and upload waits. These
+   are CPU measurements through presentation.
+3. Change direction during a reload. Check that the whole surface stays
+   visible and the latest view resolves. Start a stroke or capture a
+   screenshot while moving. Check full detail, then undo and check the
+   paint and mask. Switch tabs during a reload and check for stale geometry.
+4. Check that split views, wireframe, shadows and hidden faces use full
+   detail. Leave the app idle and confirm the redraws stop. Restart and
+   verify the preference was saved.
+
 - **Bugs:** in the app, **Help > Report a bug…** opens a GitHub issue form with your version, OS and GPU filled in. Please include steps to reproduce and attach the log file (**Help > Open log folder**; after a crash use `oxybrush.previous.log`).
 - **Impressions:** **Help > Send feedback…** — what felt good, what was frustrating, what you missed.
 - Don't attach files you don't have the right to share (and never ZBrush or other proprietary project files).
