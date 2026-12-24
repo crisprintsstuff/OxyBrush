@@ -30,6 +30,8 @@ pub enum UiAction {
     SaveThenContinue,
     /// Load a grayscale image as a brush alpha.
     LoadAlpha,
+    LoadSvg,
+    LoadTextGeometry(crate::text_geometry_ui::FileKind),
     LoadVdmExr,
     BakeVdmExr,
     LoadSurfaceNoiseAlpha,
@@ -1124,6 +1126,9 @@ pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
     crate::retopo_ui::window(ui.ctx(), ed);
     crate::polyedit_ui::window(ui.ctx(), ed);
     crate::primitive_ui::window(ui.ctx(), ed);
+    if let Some(file) = crate::svg_ui::window(ui.ctx(), ed) {
+        action = Some(UiAction::LoadTextGeometry(file));
+    }
     settings_window(ui.ctx(), ed);
     print_tools_dialog(ui.ctx(), ed);
     mesh_diagnostics_dialog(ui.ctx(), ed);
@@ -5856,6 +5861,12 @@ fn piece_actions(ui: &mut Ui, ed: &mut Editor, busy: bool) {
         if tips::button(ui, "OxySpheres…", Cmd::AddSpheres).clicked() {
             ed.start_spheres();
         }
+        if tips::button(ui, "Text…", Cmd::AddText).clicked() {
+            crate::svg_ui::start_text(ed);
+        }
+        if tips::button(ui, "SVG…", Cmd::AddSvg).clicked() {
+            ed.request_import_svg = true;
+        }
         ui.separator();
         for (label, which, cmd) in
             [("Human (female)", "human_female", Cmd::AddHumanFemale), ("Human (male)", "human_male", Cmd::AddHumanMale)]
@@ -7533,6 +7544,12 @@ fn pieces_section(ui: &mut Ui, ed: &mut Editor, busy: bool) {
             if tips::button(ui, "OxySpheres…", Cmd::AddSpheres).clicked() {
                 ed.start_spheres();
             }
+            if tips::button(ui, "Text…", Cmd::AddText).clicked() {
+                crate::svg_ui::start_text(ed);
+            }
+            if tips::button(ui, "SVG…", Cmd::AddSvg).clicked() {
+                ed.request_import_svg = true;
+            }
         });
         if tips::button_on(ui, ed.can_edit_tube(), "Edit tube…", Cmd::EditTube).clicked() {
             ed.edit_tube();
@@ -8964,7 +8981,7 @@ fn dialogs(ui: &mut Ui, ed: &mut Editor, action: &mut Option<UiAction>) {
         hold_offer_window(&ctx, ed);
     }
     toast(&ctx, ed);
-    if ed.show_welcome && ed.pending.is_none() && ed.recoverable.is_empty() {
+    if ed.show_welcome && ed.pending.is_none() && ed.recoverable.is_empty() && ed.svg_draft.is_none() {
         welcome(&ctx, ed, action);
     }
 

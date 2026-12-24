@@ -216,6 +216,14 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## Text and SVG extrusion
+
+1. In **Pieces > Add > Text…**, type **AOB**. Try Inter Regular and SemiBold, then **Open font…** with a local TTF or OTF. Check multiline alignment, letter spacing, **Fill** and **Outline**. The counters should stay open. Check that an empty string or missing glyph prevents Apply and preserves the last good preview.
+2. Adjust size, depth, XYZ offset and rotation. Toggle **Preview tint**. Cancel and check the piece count and Undo history. Repeat and choose **Apply**. Check the preview matches the result and one Undo and Redo remove and restore the piece.
+3. Use **Pieces > Add > SVG…** with a compound path containing a hole, transformed shapes and an open stroke. Adjust stroke width and closed-path alignment. Check front, back and wall face groups, then export STL and reopen it to check the openings.
+4. Save an .oxb, move the test font and SVG out of reach and reopen. Check the applied pieces against their original shapes. Try both commands from Find command and confirm each tab retains its own draft.
+5. Load malformed artwork or an SVG containing an external image. Check that the error leaves the last valid preview intact.
+
 ## Portable VDM presets
 
 1. Load a copy of a signed RGB EXR with **Stroke > Load VDM EXR…**. Set a distinctive size, strength, falloff and pressure curve. Stamp a dense mesh once, record the result and undo.

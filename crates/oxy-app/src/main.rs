@@ -67,6 +67,8 @@ mod split_view;
 mod subdivide_project_ui;
 mod support;
 mod surface_noise_ui;
+mod svg_ui;
+mod text_geometry_ui;
 mod tips;
 mod title_bar;
 mod tube;
