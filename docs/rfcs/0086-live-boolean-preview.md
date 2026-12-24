@@ -45,9 +45,18 @@ triangle limit before creating the result piece.
 Keep up to an estimated 64 MiB of operand distance fields per open Live
 Boolean panel. Reuse fields when changing the operation or order and
 when editing another operand on the same voxel lattice. Rebuild a
-field when its mesh changes, and rebuild all fields if the combined
-operand bounds or resolution change the voxel spacing. The cache is temporary
-and the final surface and its attributes are rebuilt for every result.
+field when its mesh changes. At a fixed preview resolution, keep the
+current voxel spacing while the requested spacing stays between the
+current spacing divided by 1.125 and the current spacing multiplied by
+1.125. Compare against the retained spacing on every move so small
+successive drags cannot accumulate unbounded error. Sparse fields share
+a world-space grid and can grow beyond the old bounds in any direction.
+
+Changing resolution or exceeding that range recalculates the spacing.
+The cache is temporary. Each preview rebuilds the surface and its
+attributes. **Match preview** takes the displayed mesh directly. A
+separate bake or the first preview after reopening uses fresh spacing
+for the current geometry, so triangle counts can differ.
 
 Use a common voxel spacing for all operands in a stack. Apply operations
 to the combined field and extract the final surface once. This lets a
@@ -98,8 +107,26 @@ stage rose to 1,533 ms. Peak process RSS was 247 MiB at resolution 96 and
 248 MiB at 128. RSS includes the test meshes, caches, and temporary CPU
 working data. The probe covers the Boolean evaluator in isolation.
 
+### Dragging beyond the previous bounds on Stable
+
+The four-operand probe above moved the last cutter by 0.53, 0.59 and
+0.65 scene units along X from its initial position. This increased
+the combined width by 5–9%. These are median wall times for the three
+updates on Linux with two Rayon threads, including surface extraction
+and attribute transfer. The baseline was Stable `d1a187e`.
+
+| Preview resolution | Before | With spacing reuse |
+| --- | ---: | ---: |
+| 96 | 2,755 ms | 874 ms |
+| 128 | 2,882 ms | 1,121 ms |
+
+For all six moves, both the preview and a fresh bake at the same
+nominal resolution were closed and manifold. Volume differed by at
+most 0.023%. Projecting each mesh's vertices onto the other surface
+in both directions gave a maximum sampled distance of 0.724 preview
+voxels. These measurements apply to this fixture.
+
 ## Follow-up
 
-Reduce whole-stack field rebuilds during drags that change the bounds.
 Measure peak desktop memory and latency with detailed production meshes
 on supported systems before raising the 500,000-triangle per-operand limit.
