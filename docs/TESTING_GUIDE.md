@@ -210,6 +210,12 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 3. **Screenshot export.** Export a viewport PNG and a full-window WebP from **File > Export screenshot…**. Open both files and check which includes the interface.
 4. **Selection and Line Split.** Pick shapes from the Selection tile. Verify that Ctrl and Ctrl+Shift leave the brushes in place on the side and bottom shelves. With Wireframe on and face group colors off, apply a shaped Line Split and check that the new group is visible.
 
+## Fur strand picking
+
+1. Grow long fur on a sphere. Start **Comb** at a tip outside the silhouette and drag sideways. Undo and redo the stroke. Drag away from the coat to orbit.
+2. Try **Grab**, **Smooth** and **Pinch** in **Sculpt fur** on the same tips. Drag Grab back to the starting point to restore the original shape. Check the host surface stays put.
+3. On a fresh coat, try **Scissors**, **Razor** and **Extend** at overhanging tips before binding guides. Cancel a stroke with Escape. Check that neighboring strands outside the brush keep their lengths.
+
 ## Fur preview density smoke test
 
 Grow a dense coat, comb a section, and zoom out and back in. Verify the same

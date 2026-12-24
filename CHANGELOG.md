@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **Fur grooming.** Comb, Grab, Smooth, Pinch, Scissors, Razor and Extend now reach strands beyond the sculpt’s silhouette. Drag in empty space away from the coat to orbit.
 - **Wireframe controls.** Right-click Wireframe in the viewport to change line opacity as a percentage or choose a color. The popup highlights the current preset and explains when the active piece exceeds the triangle limit.
 - **Preview tint** lets you switch between blue and material shading in Add Primitive, Insert Primitive, Tube and OxySpheres. The four tools share one saved preference.
 - **Stroke > Mode > Space** fills fast sweeps with spaced dabs, including after pen-up. Freehand spreads its available dabs across fast moves to keep up with the pointer. Both preserve sampled pressure and commit one undo step.
