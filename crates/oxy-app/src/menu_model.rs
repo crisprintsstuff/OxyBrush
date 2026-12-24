@@ -475,6 +475,7 @@ fn mesh_menu(ed: &Editor, busy: bool, include_piece_targets: bool, check_rebuild
         cmd_on(Cmd::Decimate, "Decimate…", !busy),
         cmd_on(Cmd::LiveBoolean, "Live Boolean…", !busy),
         cmd_on(Cmd::ProjectDetail, "Project detail", !busy),
+        cmd_on(Cmd::SubdivideProject, "Subdivide and project…", !busy && ed.scene.pieces.len() > 1),
     ]);
     if include_piece_targets {
         let active = ed.scene.try_active().map(|p| p.id);
