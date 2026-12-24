@@ -220,7 +220,11 @@ counts, brush settings and the last tracked operation in the current tab.
 Opening and duplication times exclude subsequent viewport uploads.
 
 Viewport buffer totals cover cached mesh vertex, index, wire, face-color
-and uniform buffers. They exclude textures and staging allocations.
+and uniform buffers. Shared buffers count once. They exclude textures and
+staging allocations. To check Duplicate, compare reports before and after
+duplicating a dense piece, then sculpt or paint one copy. Expect a small
+increase on duplication and a separate vertex buffer on the first edit.
+Hide faces on one copy and check that the other stays intact.
 Process memory is collected in the background and may be unavailable.
 
 For navigation issues, run `oxybrush --profile-navigation`, orbit or zoom,

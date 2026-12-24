@@ -257,6 +257,8 @@ pub struct Mesh {
     stamp: u32,
     /// Counts in-place edits (anything that marks a chunk for re-upload).
     edits: u64,
+    /// Identical vertex snapshot shared by editable duplicates until the first edit.
+    viewport_share: Option<u64>,
     quad_cache: std::sync::OnceLock<(usize, std::sync::Arc<std::collections::HashSet<[u32; 2]>>)>,
     /// Edges inside polygons of more than four corners (between the
     /// triangles an n-gon was split into), when the mesh was built from
@@ -412,6 +414,7 @@ impl Mesh {
             vert_stamp: Stamps::new(vcount),
             stamp: 0,
             edits: 0,
+            viewport_share: None,
             quad_cache: std::sync::OnceLock::new(),
             ngon_edges: std::sync::OnceLock::new(),
             polygon_inner_neighbors: std::sync::OnceLock::new(),
@@ -429,6 +432,19 @@ impl Mesh {
     pub fn with_mask(positions: Vec<Vec3>, triangles: Vec<[u32; 3]>, mask: Vec<f32>) -> Self {
         assert_eq!(positions.len(), mask.len());
         Self::from_data(MeshData { positions, triangles, mask, ..Default::default() })
+    }
+
+    /// Make an independent CPU copy whose identical geometry can share a
+    /// viewport allocation. Every dirty edit clears the sharing token.
+    pub fn clone_for_viewport(&mut self) -> Self {
+        self.viewport_share.get_or_insert_with(|| NEXT_TOPOLOGY_VERSION.fetch_add(1, Ordering::Relaxed));
+        self.clone()
+    }
+
+    /// Identity of a shared vertex snapshot. The renderer also checks
+    /// topology and face versions before reusing draw buffers.
+    pub fn viewport_share(&self) -> Option<u64> {
+        self.viewport_share
     }
 
     /// Copy out plain data (in this mesh's vertex/triangle order).
@@ -1956,16 +1972,21 @@ impl Mesh {
             .collect()
     }
 
+    fn note_vertex_edit(&mut self) {
+        self.edits += 1;
+        self.viewport_share = None;
+    }
+
     /// Mark a chunk as needing GPU re-upload.
     pub fn mark_dirty(&mut self, chunk: u32) {
-        self.edits += 1;
+        self.note_vertex_edit();
         self.dirty[chunk as usize] = true;
     }
 
     /// Update chunk bounds and mark dirty after an interactive transform.
     pub fn update_chunk_bounds(&mut self, chunk: u32, aabb: Aabb) {
         let c = chunk as usize;
-        self.edits += 1;
+        self.note_vertex_edit();
         self.chunks[c].aabb = aabb;
         self.dirty[c] = true;
         self.loose_bounds[c] = true;
@@ -1974,14 +1995,14 @@ impl Mesh {
     /// Restore exact chunk bounds and mark dirty (e.g. after cancelling a transform).
     pub fn restore_chunk_bounds(&mut self, chunk: u32, aabb: Aabb) {
         let c = chunk as usize;
-        self.edits += 1;
+        self.note_vertex_edit();
         self.chunks[c].aabb = aabb;
         self.dirty[c] = true;
         self.loose_bounds[c] = false;
     }
 
     pub fn mark_all_dirty(&mut self) {
-        self.edits += 1;
+        self.note_vertex_edit();
         self.dirty.iter_mut().for_each(|d| *d = true);
     }
 
@@ -2003,7 +2024,7 @@ impl Mesh {
         if moved.is_empty() {
             return;
         }
-        self.edits += 1;
+        self.note_vertex_edit();
         self.stamp = self.stamp.wrapping_add(1);
         if self.stamp == 0 {
             self.vert_stamp.reset();
@@ -2074,7 +2095,7 @@ impl Mesh {
     pub fn replace_positions(&mut self, positions: Vec<Vec3>) {
         assert_eq!(positions.len(), self.positions.len());
         self.positions = positions;
-        self.edits += 1;
+        self.note_vertex_edit();
         let pos = &self.positions;
         let face: Vec<Vec3> = self
             .triangles
@@ -2198,6 +2219,7 @@ impl Mesh {
     }
 
     pub fn recompute_all_normals(&mut self) {
+        self.viewport_share = None;
         let normals: Vec<Vec3> =
             (0..self.positions.len() as u32).into_par_iter().map(|v| self.compute_vertex_normal(v)).collect();
         self.normals = normals;
@@ -2866,6 +2888,26 @@ mod tests {
         // Verify the front vertices were extruded outward along normals
         let max_y = solid.positions.iter().map(|p| p.y).fold(0.0_f32, f32::max);
         assert!(max_y > 1.04, "top vertex should be extruded outward: {max_y}");
+    }
+
+    #[test]
+    fn editable_duplicates_keep_the_same_snapshot_until_a_vertex_edit() {
+        let mut source = primitives::cube(2, 1.0);
+        assert_eq!(source.viewport_share(), None);
+        let mut copy = source.clone_for_viewport();
+        let token = source.viewport_share().unwrap();
+        let sibling = copy.clone_for_viewport();
+        assert_eq!(sibling.viewport_share(), Some(token));
+        copy.positions[0].x += 0.1;
+        copy.update_after_move(&[0]);
+        assert_eq!(copy.viewport_share(), None);
+        let next = copy.clone_for_viewport();
+        assert_ne!(next.viewport_share().unwrap(), token);
+        copy.replace_positions(source.positions.clone());
+        assert_eq!(copy.viewport_share(), None);
+        source.mark_dirty(0);
+        assert_eq!(source.viewport_share(), None);
+        assert_eq!(sibling.viewport_share(), Some(token));
     }
 
     #[test]
