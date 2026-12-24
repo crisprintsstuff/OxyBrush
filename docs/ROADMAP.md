@@ -6,6 +6,8 @@
 > Effort is part-time weeks for one experienced contributor and is an
 > estimate, not a promise.
 >
+> [Vector displacement stamps](rfcs/0084-vdm-stamps.md) on Stable. Last updated 2026-12-24.
+>
 > [Fur Twist and Braid](rfcs/0059-surface-fur.md#twist-and-braid) on Stable. Last updated 2026-12-24.
 >
 > [Curved fur guides](rfcs/0059-surface-fur.md#multi-point-guides) on Stable. Last updated 2026-12-24.
@@ -127,6 +129,7 @@ The fundamentals that most separate OxyBrush from mature sculpting tools, plus t
 |---|---|---|
 | **Dynamic topology** | ✅ First version, **Dynamic detail** ([RFC 0006](rfcs/0006-dynamic-detail.md)): sculpting brushes split and collapse edges under the brush, detail relative to brush size, symmetry, masks, one undo step per stroke; smooth up to a few hundred thousand triangles. ✅ Even triangles: edge flips, relaxation along the surface and curved splits, and refining stays at the brush. ⏳ Incremental chunk-local edits (no full rebuild) for large meshes, constant detail and detail flood fill | 3–5 wk left |
 | **Vertex color painting** | ✅ Paint brush, fills (all / cavities / peaks) respecting the mask, saved in projects. ✅ Color Filter (hue/sat/value/brightness/contrast/smooth/RGB). ✅ **Also paint** on sculpt brushes ([RFC 0052](rfcs/0052-also-paint.md)). ✅ Kept through remesh, merge, booleans and decimate. ✅ In glTF/GLB, PLY and OBJ exports. ⏳ Materials per region | 1–2 wk left |
+| **[VDM stamps](rfcs/0084-vdm-stamps.md)** | ✅ Signed RGB EXR import, interactive placement and rotation, pressure, symmetry and editable Living stroke replay on desktop. |
 | **Freehand and Space strokes** | ✅ Freehand follows the latest pointer sample. Space finishes the path over successive frames. Both preserve pressure and record the applied spacing for [Living strokes](rfcs/0025-editable-and-portable-strokes.md). | Done |
 | **Sculpt layers** | ✅ Living strokes groups with strength and visibility controls, editable sculpt and paint across subdivision levels, masked gizmo poses, and glTF shape key export | done |
 | **Symmetry repair and projection** | ✅ Symmetrize (any axis, weld). ✅ Scene Project brush. ✅ **Project detail** ([RFC 0051](rfcs/0051-detail-reproject.md), [#516](https://github.com/crisprintsstuff/OxyBrush/issues/516)) snaps the active piece onto other pieces in the background, preserves subdivision levels, respects the target mask, and can transfer vertex color. ✅ **Mesh > Subdivide and project…** adds up to five projected levels. ⏳ Relaxation and source filtering | 1–2 wk left |

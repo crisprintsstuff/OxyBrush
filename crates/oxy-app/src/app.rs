@@ -145,6 +145,7 @@ enum DialogReply {
     LoadVertexPaintImage { doc_id: u64, imported: Option<Result<oxy_doc::ReferenceImage, String>> },
     LoadAlpha { doc_id: u64, imported: Option<Result<crate::alpha_library::Imported, String>> },
     LoadSurfaceNoiseAlpha { doc_id: u64, imported: Option<Result<oxy_sculpt::Alpha, String>> },
+    LoadVdmExr(Option<Result<crate::vdm_import::Loaded, String>>),
     ExportAlpha(Option<PathBuf>),
     ImportBrush(Option<PathBuf>),
     ExportBrush { preset: oxy_sculpt::BrushPreset, path: Option<PathBuf> },
@@ -1851,6 +1852,18 @@ impl App {
                     });
                 }
             }
+            UiAction::LoadVdmExr => {
+                if self.dialog_active {
+                    return;
+                }
+                let mut dialog = rfd::AsyncFileDialog::new().add_filter("Vector displacement EXR", &["exr", "EXR"]);
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.pick_file(), |path| {
+                    DialogReply::LoadVdmExr(path.map(|path| crate::vdm_import::load(&path)))
+                });
+            }
             UiAction::ExportAlpha => {
                 if self.dialog_active {
                     return;
@@ -2100,6 +2113,10 @@ impl App {
                         self.editor.add_preset(preset);
                     }
                     Err(e) => self.editor.status = format!("Could not import {}: {e}", p.display()),
+                },
+                DialogReply::LoadVdmExr(Some(result)) => match result {
+                    Ok(vdm) => self.editor.set_vdm_stamp(vdm),
+                    Err(error) => self.editor.status = format!("Could not load VDM EXR: {error}"),
                 },
                 DialogReply::ExportBrush { preset, path: Some(p) } => {
                     let ext = oxy_sculpt::preset::EXTENSION;

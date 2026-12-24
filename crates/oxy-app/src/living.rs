@@ -1796,6 +1796,7 @@ impl Editor {
         let mut found = 0;
         let mut taken = 0;
         let alphas = doc.alphas.clone();
+        let mut vdm_bytes_left = doc.living.budget_mb as usize * 1024 * 1024;
         for p in &mut doc.scene.pieces {
             let Some(saved) = p.strokes.take().map(|b| *b) else { continue };
             found += saved.strokes.len();
@@ -1838,7 +1839,15 @@ impl Editor {
                 } else if let Some(why) = NoRecipe::from_marker(&s.recipe) {
                     (None, Some(why))
                 } else {
-                    match StrokeRecipe::from_bytes(&s.recipe, &find) {
+                    let bytes = StrokeRecipe::encoded_vdm_map_bytes(&s.recipe).unwrap_or(0) * 2;
+                    let decoded = match vdm_bytes_left.checked_sub(bytes) {
+                        Some(left) => {
+                            vdm_bytes_left = left;
+                            StrokeRecipe::from_bytes(&s.recipe, &find)
+                        }
+                        None => Err("VDM recipe maps exceed the living strokes memory budget".into()),
+                    };
+                    match decoded {
                         Ok(recipe) => (Some(Arc::new(recipe)), None),
                         Err(e) => {
                             log::warn!("a stroke's recipe was not loaded: {e}");
@@ -2238,6 +2247,17 @@ impl Editor {
         }
         let Some(id) = self.living.editing.as_ref().map(|edit| edit.id) else { return };
         let Some(mut draft) = self.living.editing.as_ref().and_then(|edit| edit.draft.clone()) else { return };
+        if draft.vdm.is_some()
+            && !matches!(
+                setting,
+                StrokeSetting::Radius(_)
+                    | StrokeSetting::Strength(_)
+                    | StrokeSetting::Invert(_)
+                    | StrokeSetting::Falloff(_)
+            )
+        {
+            return;
+        }
         apply_setting(&mut draft, setting, &self.alphas);
         self.living_apply_edit(id, draft, preview);
     }

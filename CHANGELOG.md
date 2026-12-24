@@ -6,6 +6,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ### Added
 
+- **VDM stamps.** Load a signed RGB OpenEXR under **Stroke** to sculpt sideways and along the surface normal. Click to place or drag to size and rotate, with pressure, masks, symmetry and single-step undo. Living strokes can replay the embedded map after you reopen the project without the source EXR.
 - **Fur Twist and Braid.** Wind one lock around its guide or interleave three nearby locks. Preview the effect, apply it in one undo step and reopen it later. Print bake follows the same strand paths.
 - **Curved fur guides.** Select a lock and use **Edit points** to bend its strands, insert points or remove interior points. The viewport and print bake follow the same curves. Undo, Redo and project saves preserve the edits.
 - **Editable fur locks.** Collect a patch of strands in **Materials > Fur > Locks**, drag to groom them together, and remove the lock to reveal the underlying groom. Projects keep lock membership and direction through save, reopen and rebinding.

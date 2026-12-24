@@ -23,6 +23,10 @@ impl Editor {
             return;
         }
         if !self.settings_per_brush {
+            // The VDM only applies to Draw. Keep the mode selector in sync when sharing settings.
+            if now != BrushKind::Draw && self.stroke_mode == crate::editor::StrokeMode::VdmStamp {
+                self.stroke_mode = crate::editor::StrokeMode::Freehand;
+            }
             self.look_kind = Some(now);
             return;
         }
