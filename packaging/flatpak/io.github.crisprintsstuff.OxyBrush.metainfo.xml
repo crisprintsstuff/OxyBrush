@@ -15,7 +15,7 @@
       respond immediately on dense meshes.
     </p>
     <ul>
-      <li>16 brushes including Clay, Clay Strips, Crease, Layer, Polish and Topological Move</li>
+      <li>Sculpting brushes including Clay, Clay Strips, Crease, Layer, Polish and Topological Move</li>
       <li>Alphas, stroke stabilizer, line and stamp strokes</li>
       <li>Box and lasso masking and selection</li>
       <li>Mirror and radial symmetry</li>
@@ -52,6 +52,18 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="6.0.0" date="2026-12-25" type="stable">
+      <description>
+        <p>OxyBrush 6 Atelier adds an optional workspace theme, per-project view settings and improvements for dense sculpts.</p>
+        <ul>
+          <li>Bake and share vector displacement brushes.</li>
+          <li>Shape fur with curved guides, twists and braids.</li>
+          <li>Fit extruded text and SVG artwork to a surface.</li>
+          <li>Preview and render saved camera shots with per-piece materials.</li>
+        </ul>
+      </description>
+      <url>https://github.com/crisprintsstuff/OxyBrush/releases/tag/v6.0.0</url>
+    </release>
     <release version="5.6.1" date="2026-12-22" type="stable">
       <description>
         <p>Reduce idle viewport redraws and turn background listening for Blender sends on or off in Preferences.</p>

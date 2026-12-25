@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="OxyBrush — Open-Source 3D Digital Sculpting App" width="100%">
+  <img src="packaging/icons/oxybrush-128.png" width="96" alt="">
 </p>
+<h1 align="center">OxyBrush 6 Atelier</h1>
+<p align="center">Open-source 3D sculpting for Windows, macOS and Linux</p>
 
 
 <p align="center">
@@ -15,7 +17,7 @@
 
 
 <p align="center">
-  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.6.1"><b>Download</b></a> ·
+  <a href="https://github.com/crisprintsstuff/OxyBrush/releases/tag/v6.0.0"><b>Download</b></a> ·
   <a href="https://github.com/crisprintsstuff/OxyBrush/wiki"><b>Wiki & Docs</b></a> ·
   <a href="https://discord.gg/Vfm7Km7xvG"><b>Discord</b></a> ·
   <a href="docs/TESTING_GUIDE.md">Testing guide</a> ·
@@ -41,7 +43,7 @@
 
 OxyBrush is a free, open-source sculpting app for concept artists, character artists, miniature and 3D-print makers, and students. You shape 3D models like digital clay. The model fills the screen, tools show up when you call for them, and brushes respond immediately, even on dense meshes.
 
-> **OxyBrush 5.6.1** · Reduce idle viewport redraws and turn background listening for Blender sends on or off in Preferences. [Release notes](docs/releases/v5.6.1.md)
+> **New in OxyBrush 6 Atelier** · Sculpt a detail and share it as a brush, braid a fur groom, fit lettering to a curved surface and render the finished piece from a saved camera. Try the optional **Atelier** theme in **Preferences > Appearance > Themes**. [Explore the 6.0.0 release](docs/releases/v6.0.0.md)
 
 **Highlights**
 
@@ -57,7 +59,7 @@ OxyBrush is a free, open-source sculpting app for concept artists, character art
 
 ## Download and install
 
-Get **[OxyBrush v5.6.1](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v5.6.1)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
+Get **[OxyBrush 6 Atelier (v6.0.0)](https://github.com/crisprintsstuff/OxyBrush/releases/tag/v6.0.0)** or browse [all releases](https://github.com/crisprintsstuff/OxyBrush/releases).
 
 | Platform | File | How |
 |---|---|---|
@@ -132,7 +134,7 @@ For slow sculpts, reproduce the slowdown and choose **Help > Copy performance re
 
 ## Browser preview
 
-Use the [hosted OxyBrush Beta preview](https://crisprintsstuff.github.io/OxyBrush-Beta/) to try sculpting in a browser. Download `OxyBrush-5.6.1-web-wasm.zip` from [Releases](https://github.com/crisprintsstuff/OxyBrush/releases) to host the matching Stable preview. Unzip the archive and run `python3 -m http.server 8000` from the extracted folder, then open `http://localhost:8000` in a browser with WebGL 2. Projects and strokes run locally. See the [browser preview guide](docs/rfcs/0077-browser-sculpt-preview.md) for supported operations and file limits.
+Use the [hosted OxyBrush Beta preview](https://crisprintsstuff.github.io/OxyBrush-Beta/) to try sculpting in a browser. Download `OxyBrush-6.0.0-web-wasm.zip` from [Releases](https://github.com/crisprintsstuff/OxyBrush/releases) to host the matching Stable preview. Unzip the archive and run `python3 -m http.server 8000` from the extracted folder, then open `http://localhost:8000` in a browser with WebGL 2. Projects and strokes run locally. See the [browser preview guide](docs/rfcs/0077-browser-sculpt-preview.md) for supported operations and file limits.
 
 ## Features
 
@@ -331,7 +333,7 @@ Full plan and status: **[docs/ROADMAP.md](docs/ROADMAP.md)**.
 | 0 | Foundations: workspace, CI, renderer, mesh core | ✅ |
 | 1 | Sculpt core: brushes, symmetry, undo, pressure | ✅ (tablet pressure still being verified) |
 | 2 | Pieces, voxel remesh, decimation, face groups, `.oxb` projects, autosave | ✅ first pass |
-| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v5.6.1 |
+| — | Release packaging: Windows installer, Flatpak, macOS universal app | ✅ v0.0.1-alpha – v6.0.0 |
 | 3 | **Sculpting depth and iPad:** stabilizer & stroke types ✅, masking/selection ✅, alphas ✅, more brushes & Kelvinlets ✅, subdivision levels ✅, rebuild lower level ✅, touch layout ✅, performance first pass ✅ · 10M-triangle performance, iPad app with Apple Pencil ⏳ | 🚧 |
 | 4 | Workflow: dynamic topology (first version ✅), vertex color ✅, symmetrize ✅, retopology ✅, posing ✅, deform window ✅, wireframe & lights ✅, themes ✅, command palette ✅, keymap editor ✅, plugins ✅, local AI agent (MCP) ✅, sculpt and paint layers ✅ | 🚧 |
 | 5 | Hardening → **1.0** | ⏳ |

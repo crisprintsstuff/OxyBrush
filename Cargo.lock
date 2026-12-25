@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-app"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "dirs",
  "egui",
@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-cli"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "oxy-doc",
@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-doc"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "crc32fast",
  "dirs",
@@ -2807,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-history"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "log",
@@ -2818,7 +2818,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-io"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "crc32fast",
  "earcut",
@@ -2839,7 +2839,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-mcp"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "getrandom 0.3.4",
  "glam",
@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-mesh"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "rayon",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-plugin"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "crc32fast",
  "glam",
@@ -2875,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-render"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-sculpt"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "miniz_oxide 0.9.1",
@@ -2903,7 +2903,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-topo"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "oxy-mesh",
@@ -2913,7 +2913,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-update"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.3.4",
@@ -2924,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-vdb"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "oxy-mesh",
@@ -2934,7 +2934,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-web"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "oxy-doc",
@@ -2947,7 +2947,7 @@ dependencies = [
 
 [[package]]
 name = "oxy-ztl"
-version = "5.6.1"
+version = "6.0.0"
 dependencies = [
  "glam",
  "log",
