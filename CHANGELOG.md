@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-25
+
+**OxyBrush 6 Atelier** brings the optional Atelier workspace, vector displacement brushes, editable fur locks, text and SVG tools, dense mesh improvements and Presentation rendering to Stable. [Explore the release](docs/releases/v6.0.0.md)
+
 ### Added
 
 - **Curved lettering and surface placement.** Bend text and SVG artwork along a circle or cubic curve. Position the draft with a transform gizmo, align it to a tangent or fit it to the model. Set separate front and back radii for chamfers or fillets. **Apply** keeps the finished preview in one Undo step.
@@ -1580,7 +1584,8 @@ First public alpha.
 - Settings are not remembered between sessions.
 - The Windows installer is not code-signed (SmartScreen warning).
 
-[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.5.0...HEAD
+[Unreleased]: https://github.com/crisprintsstuff/OxyBrush/compare/v6.0.0...HEAD
+[6.0.0]: https://github.com/crisprintsstuff/OxyBrush/compare/v5.6.1...v6.0.0
 [4.5.0]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.3.0...v4.5.0
 [4.3.0]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.4...v4.3.0
 [4.2.4]: https://github.com/crisprintsstuff/OxyBrush/compare/v4.2.3...v4.2.4

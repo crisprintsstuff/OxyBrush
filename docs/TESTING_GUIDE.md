@@ -20,7 +20,7 @@ Download from the [latest release](https://github.com/crisprintsstuff/OxyBrush/r
 **Linux**
 - Flatpak (recommended):
   ```bash
-  flatpak install --user OxyBrush-5.6.1-linux-x86_64.flatpak
+  flatpak install --user OxyBrush-6.0.0-linux-x86_64.flatpak
   flatpak run io.github.crisprintsstuff.OxyBrush
   ```
   The first install downloads the freedesktop runtime from Flathub, so you need the Flathub remote (`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`).
@@ -141,6 +141,18 @@ cargo test --locked -p oxy-app --bin oxybrush freehand_and_space_dense_mesh -- -
 ## Line Split smoke test
 
 On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, Ellipse, or Curve with Line Split active. Draw across a few faces. Turn on Wireframe and turn off face group colors with **G** to check that new edges follow the drawn outline. Try a small closed outline inside one large face, then Undo to restore the original edges.
+
+## 6.0.0 Atelier smoke test
+
+Start with a copy of a 5.6.1 project. Check that **About OxyBrush** shows 6.0.0. Save to a new file and keep the original for comparison.
+
+1. Choose **Preferences > Appearance > Themes > Atelier**. Drag Strength to a different edge from Size. Save a workspace profile, restart, switch profiles and check both slider positions. Switch back to your previous theme.
+2. Change the split view, camera, lights and Matcap color. Save explicitly and reopen. Check both views and measure the same two vertices in each pane.
+3. Duplicate a layered sculpt. Change a layer on the copy and check that the original stays unchanged. Try **Freehand** and **Space** with a fast pressure stroke. Undo and redo each stroke.
+4. Capture a flat plane with **Stroke > Bake VDM > Capture flat base**. Sculpt, bake an EXR and load it as a stamp. Export a brush preset, move the EXR away and import the preset. Check that you can still stamp the detail.
+5. Edit points on a fur lock and try Twist or Braid. Compare the strand paths with the print bake. Fit text to a curved surface, apply, undo and redo. Reopen the project and check the groom and applied lettering.
+6. Set a saved camera to 320 × 240 and choose a per-piece render material. Compare the finished CPU preview and a 32-sample PNG. Reopen the project and repeat the render. Check the same framing, lighting and surface colors.
+7. Check the downloads for the correct version, including the browser package and Blender extension. Verify checksums after publication.
 
 ## 5.6.1 smoke test
 
