@@ -665,7 +665,8 @@ fn busy_job(ed: &mut Editor) -> bool {
 
 /// Draw all panels. Returns a UI action and the remaining canvas rect (points).
 pub fn draw(ui: &mut Ui, ed: &mut Editor) -> (Option<UiAction>, egui::Rect) {
-    if !ui.input(|input| input.pointer.primary_down()) {
+    // Middle and right camera drags remain one edit until pointer release.
+    if ed.shot_navigation().is_none() && !ui.input(|input| input.pointer.primary_down()) {
         ed.finish_shot_edit();
     }
     let mut action = None;
@@ -4941,20 +4942,27 @@ fn view_strip(ui: &mut Ui, ed: &mut Editor) {
                 ed.frame();
             }
             let ppp = ed.pixels_per_point;
-            let r = widgets::drag_button(ui, Icon::Orbit, plain::ORBIT);
-            if r.dragged() {
-                let d = r.drag_delta() * ppp;
-                ed.orbit_by(Vec2::new(d.x, d.y));
-            }
-            let r = widgets::drag_button(ui, Icon::Pan, plain::PAN);
-            if r.dragged() {
-                let d = r.drag_delta() * ppp;
-                let h = ed.canvas[3];
-                ed.camera.pan(Vec2::new(d.x, d.y), h);
-            }
-            let r = widgets::drag_button(ui, Icon::Zoom, plain::ZOOM);
-            if r.dragged() {
-                ed.zoom_camera(-r.drag_delta().y * 0.05);
+            use keymap::NavAction::{Orbit, Pan, Zoom};
+            for (icon, tip, action) in
+                [(Icon::Orbit, plain::ORBIT, Orbit), (Icon::Pan, plain::PAN, Pan), (Icon::Zoom, plain::ZOOM, Zoom)]
+            {
+                let r = widgets::drag_button(ui, icon, tip);
+                if r.dragged() {
+                    let d = r.drag_delta() * ppp;
+                    let delta = Vec2::new(d.x, d.y);
+                    if ed.viewing_shot().is_some() {
+                        ed.drag_shot(action, delta);
+                    } else {
+                        match action {
+                            Orbit => ed.orbit_by(delta),
+                            Pan => {
+                                let h = ed.canvas[3];
+                                ed.camera.pan(delta, h);
+                            }
+                            Zoom => ed.zoom_camera(-r.drag_delta().y * 0.05),
+                        }
+                    }
+                }
             }
             ui.separator();
             let ortho = ed.camera.orthographic;

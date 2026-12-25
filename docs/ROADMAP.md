@@ -76,7 +76,7 @@ Legend: ✅ done · 🚧 in progress · ⏳ planned · 🔬 research
 
 ## Completed
 
-#**Saved cameras.** Save and reopen named shots and export a framed viewport PNG through **View > Saved cameras…**. [RFC 0066](rfcs/0066-path-traced-presentation.md)
+- ✅ **Saved cameras.** Orbit, pan and zoom a named shot with **Move camera**, undo each drag, reopen the shot and export a framed viewport PNG through **View > Saved cameras…**. Last updated 2026-12-24. [RFC 0066](rfcs/0066-path-traced-presentation.md)
 
 ## Phase 0 — Foundations ✅
 Workspace, CI (Windows/Linux/macOS), wgpu matcap renderer, chunked mesh core, headless screenshot test.

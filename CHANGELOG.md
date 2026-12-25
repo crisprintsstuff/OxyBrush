@@ -7,6 +7,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 ### Added
 
 - **Text and SVG extrusion.** Turn typed lettering, local fonts and SVG fills or strokes into solid mesh pieces from **Pieces > Add**. Preview and adjust the extrusion, then apply it in one Undo step. The project keeps the mesh with separate face groups for the caps and walls.
+- **Move camera.** In **View > Saved cameras…**, enter Camera view and turn on **Move camera** to orbit, pan and zoom the shot. Each drag is one undo step and leaves the sculpt view in place.
 - **Portable VDM brushes.** Save or export a VDM stamp from **Brush > Presets…**. The `.oxbrush` file carries the full-precision displacement map and brush settings. Import it on another machine and stamp without the original EXR.
 - **Bake VDM EXRs.** Capture a flat reference and sculpt the plane, then export a signed RGB float stamp at 256–2048 px. Keep border detail or enable **Fade edges**. Reopen the project to continue baking from the same reference.
 - **VDM stamps.** Load a signed RGB OpenEXR under **Stroke** to sculpt sideways and along the surface normal. Click to place or drag to size and rotate, with pressure, masks, symmetry and single-step undo. Living strokes can replay the embedded map after you reopen the project without the source EXR.

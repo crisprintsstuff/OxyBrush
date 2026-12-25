@@ -3158,6 +3158,16 @@ impl Editor {
         }
     }
 
+    fn navigate_preview(&mut self, button: PointerButton) {
+        let nav_button = match button {
+            PointerButton::Primary => NavButton::Left,
+            PointerButton::Secondary => NavButton::Right,
+            PointerButton::Middle => NavButton::Middle,
+        };
+        let nav = self.keymap.nav_action(nav_button, self.active_modifiers());
+        self.drag = self.drag_for_nav(nav.or((button == PointerButton::Primary).then_some(NavAction::Orbit)), button);
+    }
+
     /// Finish a released stroke on its original piece before switching targets
     /// or checking the document for unsaved changes.
     pub(crate) fn finish_released_stroke(&mut self) {
@@ -3170,6 +3180,9 @@ impl Editor {
         let Some(p) = self.pointer else { return };
         self.finish_released_stroke();
         if self.viewing_shot().is_some() {
+            if self.shot_unlocked() {
+                self.navigate_preview(button);
+            }
             return;
         }
         if matches!(self.drag, Drag::OxyMorphPaint | Drag::FurComb(_)) {
@@ -3202,14 +3215,7 @@ impl Editor {
         {
             // The reduced surface is for review. Drag to inspect it without
             // sculpting the original mesh behind the preview.
-            let nav_button = match button {
-                PointerButton::Primary => NavButton::Left,
-                PointerButton::Secondary => NavButton::Right,
-                PointerButton::Middle => NavButton::Middle,
-            };
-            let nav = self.keymap.nav_action(nav_button, self.active_modifiers());
-            self.drag =
-                self.drag_for_nav(nav.or((button == PointerButton::Primary).then_some(NavAction::Orbit)), button);
+            self.navigate_preview(button);
             return;
         }
         self.reference_pick_pressed = button == PointerButton::Primary && crate::references::pick_alignment(self, p);
@@ -4559,7 +4565,7 @@ impl Editor {
     pub fn pointer_moved(&mut self, pos: Vec2) -> bool {
         let prev = self.pointer.replace(pos);
         if self.viewing_shot().is_some() {
-            return false;
+            return self.shot_navigation().is_some_and(|action| self.drag_shot(action, pos - prev.unwrap_or(pos)));
         }
         if self.split_dragging {
             self.split_ratio = crate::split_view::drag_ratio(self.split, self.canvas_full, pos);
@@ -5087,6 +5093,11 @@ impl Editor {
         if matches!(self.drag, Drag::OxyMorphPaint) {
             self.drag = Drag::None;
             self.oxymorph_paint_end(false);
+            return;
+        }
+        if self.shot_navigation().is_some() {
+            self.drag = Drag::None;
+            self.finish_shot_edit();
             return;
         }
         if std::mem::take(&mut self.split_dragging) {
@@ -6045,6 +6056,9 @@ impl Editor {
     /// passing into it (#419).
     pub fn zoom_camera(&mut self, steps: f32) {
         if self.viewing_shot().is_some() {
+            if self.shot_unlocked() {
+                self.zoom_shot(steps, self.shot_navigation().is_some());
+            }
             return;
         }
         if steps > 0.0 {
@@ -12482,6 +12496,149 @@ fn base_mesh(bytes: &[u8]) -> Mesh {
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    #[test]
+    fn saved_camera_navigation_is_opt_in_per_shot_and_leaves_sculpting_alone() {
+        let mut e = editor();
+        let sculpt = e.camera;
+        let mesh = e.scene.active().mesh.to_data();
+        e.create_shot(false);
+        let locked = e.scene.cameras.clone();
+        let history = e.history.undo_labels().count();
+        e.pointer = Some(Vec2::new(400.0, 300.0));
+        for button in [PointerButton::Primary, PointerButton::Middle, PointerButton::Secondary] {
+            e.pointer_down(button);
+            assert!(!e.pointer_moved(e.pointer.unwrap() + Vec2::splat(10.0)));
+            e.pointer_released();
+        }
+        e.scroll(2.0);
+        e.zoom_view(-1.0);
+        assert_eq!(e.scene.cameras, locked);
+        assert_eq!(e.history.undo_labels().count(), history);
+
+        e.movable_shot = locked.selected;
+        e.pointer_down(PointerButton::Primary);
+        assert!(e.pointer_moved(Vec2::new(460.0, 330.0)));
+        assert!(e.pointer_moved(Vec2::new(475.0, 347.0)));
+        e.pointer_released();
+        let moved = e.scene.cameras.clone();
+        assert_ne!(moved.shots[0].yaw, locked.shots[0].yaw);
+        assert_ne!(moved.shots[0].pitch, locked.shots[0].pitch);
+        assert_eq!(e.history.undo_labels().count(), history + 1);
+        e.undo();
+        assert_eq!(e.scene.cameras, locked);
+        e.redo();
+        assert_eq!(e.scene.cameras, moved);
+        e.create_shot(true);
+        assert!(!e.shot_unlocked());
+        e.movable_shot = e.scene.cameras.selected;
+        e.set_shot_view(false);
+        e.set_shot_view(true);
+        assert!(!e.shot_unlocked());
+        e.movable_shot = e.scene.cameras.selected;
+        e.set_split(crate::split_view::SplitLayout::LeftRight);
+        assert!(e.viewing_shot().is_none());
+        assert!(e.movable_shot.is_none());
+        assert_eq!(e.camera, sculpt);
+        assert_eq!(e.scene.active().mesh.to_data(), mesh);
+    }
+
+    #[test]
+    fn saved_camera_strip_drags_stay_on_the_shot_and_mmb_survives_ui_frames() {
+        let mut e = editor();
+        let sculpt = e.camera;
+        e.create_shot(false);
+        let before = e.scene.cameras.clone();
+        assert!(!e.drag_shot(NavAction::Pan, Vec2::splat(10.0)));
+        e.movable_shot = before.selected;
+        for action in [NavAction::Pan, NavAction::Orbit, NavAction::Zoom] {
+            assert!(e.drag_shot(action, Vec2::splat(10.0)));
+            e.finish_shot_edit();
+            assert_ne!(e.scene.cameras, before);
+            assert_eq!(e.camera, sculpt);
+            e.undo_scene();
+            assert_eq!(e.scene.cameras, before);
+        }
+        let ctx = egui::Context::default();
+        e.pointer = Some(Vec2::new(400.0, 300.0));
+        e.pointer_down(PointerButton::Middle);
+        for i in 1..=3 {
+            e.pointer_moved(Vec2::new(400.0 + 10.0 * i as f32, 300.0));
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                crate::ui::draw(ui, &mut e);
+            });
+            output.textures_delta.clear();
+            assert!(e.shot_edit_before.is_some());
+        }
+        e.pointer_released();
+        assert!(e.shot_edit_before.is_none());
+        e.undo_scene();
+        assert_eq!(e.scene.cameras, before);
+        assert_eq!(e.camera, sculpt);
+    }
+
+    #[test]
+    fn saved_camera_mmb_pan_and_zoom_use_the_output_frame_and_reopen() {
+        let mut e = editor();
+        e.keymap.apply_navigation_preset(crate::keymap::Preset::MmbOrbit);
+        e.canvas_full = [40.0, 60.0, 800.0, 600.0];
+        let sculpt = e.camera;
+        e.create_shot(false);
+        let mut shot = e.viewing_shot().unwrap().clone();
+        shot.output = [1920, 1080];
+        shot.roll = 0.4;
+        shot.focal_mm = 70.0;
+        e.change_shot(shot.clone(), false);
+        e.movable_shot = Some(shot.id);
+        let (mut expected, gate) = e.shot_render(e.canvas_full).unwrap();
+        assert_eq!(gate[3], 450.0);
+        e.pointer = Some(Vec2::new(400.0, 300.0));
+        e.modifiers.shift = true;
+        let history = e.history.undo_labels().count();
+        e.pointer_down(PointerButton::Middle);
+        for _ in 0..3 {
+            let delta = Vec2::new(8.0, -10.0);
+            expected.pan(delta, gate[3]);
+            assert!(e.pointer_moved(e.pointer.unwrap() + delta));
+            assert!(e.shot_navigation().is_some());
+        }
+        e.pointer_released();
+        assert_eq!(e.history.undo_labels().count(), history + 1);
+        assert_eq!(e.viewing_shot().unwrap().target, expected.target);
+        e.undo_scene();
+        assert_eq!(e.viewing_shot(), Some(&shot));
+        e.redo_scene();
+        e.modifiers = Modifiers { ctrl: true, ..Default::default() };
+        e.pointer_down(PointerButton::Middle);
+        assert!(e.pointer_moved(Vec2::new(424.0, 250.0)));
+        e.pointer_released();
+        assert!(e.viewing_shot().unwrap().distance < shot.distance);
+        assert_eq!(e.viewing_shot().unwrap().focal_mm, shot.focal_mm);
+        assert_eq!(e.history.undo_labels().count(), history + 2);
+        let mut ortho = e.viewing_shot().unwrap().clone();
+        ortho.orthographic = true;
+        e.change_shot(ortho.clone(), false);
+        e.keymap.wheel_zoom = false;
+        e.scroll(1.0);
+        assert_eq!(e.viewing_shot(), Some(&ortho));
+        e.keymap.wheel_zoom = true;
+        e.keymap.invert_wheel_zoom = true;
+        e.scroll(1.0);
+        assert!(e.viewing_shot().unwrap().ortho_height > ortho.ortho_height);
+        e.undo_scene();
+        assert_eq!(e.viewing_shot(), Some(&ortho));
+        e.redo_scene();
+        assert_eq!(e.camera, sculpt);
+        let path = std::env::temp_dir().join(format!("oxy-camera-navigation-{}.oxb", std::process::id()));
+        assert!(e.save(&path));
+        let mut reopened = editor();
+        reopened.open(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reopened.scene.cameras, e.scene.cameras);
+        reopened.set_shot_view(true);
+        assert!(!reopened.shot_unlocked());
+        assert_eq!(reopened.shot_render(e.canvas_full), e.shot_render(e.canvas_full));
+    }
+
     #[test]
     fn saved_camera_framing_leaves_the_sculpt_view_alone() {
         let mut e = editor();
