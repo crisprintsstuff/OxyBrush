@@ -276,16 +276,25 @@ fn workflow_controls(ui: &mut Ui, ed: &mut Editor, busy: bool) {
             }
         }
         Workspace::Materials => {
-            for (label, tab) in
-                [("Matcaps…", MaterialsTab::Matcaps), ("Glass…", MaterialsTab::Glass), ("Fur…", MaterialsTab::Fur)]
-            {
+            for (label, tab) in [
+                ("Matcaps…", MaterialsTab::Matcaps),
+                ("Glass…", MaterialsTab::Glass),
+                ("Fur…", MaterialsTab::Fur),
+                ("Render…", MaterialsTab::Render),
+            ] {
                 if ui.button(label).clicked() {
                     reveal_materials(ui.ctx(), ed, Some(tab));
                 }
             }
         }
         Workspace::Presentation => {
+            if ui.button("Saved cameras…").clicked() {
+                ed.show_saved_cameras = true;
+            }
             crate::shot_camera::view_button(ui, ed);
+            if ui.button("Render material…").clicked() {
+                reveal_materials(ui.ctx(), ed, Some(MaterialsTab::Render));
+            }
             presentation_actions(ui, ed);
         }
     }

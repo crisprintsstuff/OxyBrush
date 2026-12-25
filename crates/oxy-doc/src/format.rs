@@ -11,6 +11,8 @@
 //! - `VAPP` (optional): working viewport material, light rig, and shading.
 //! - `MCOL` (optional): scene and piece Matcap tint and brightness.
 //! - `CAMR` (optional): saved presentation cameras. See `encode_cameras`.
+//! - `PMAT` (optional): the preceding piece's Presentation material.
+//! - `PTEX` (optional): one render texture slot on the preceding piece.
 //! - `PLIT` (optional, after `CAMR`): u32 IDs of shots that use viewport lights in Beta Presentation.
 //! - `PIEC`: one piece: `name_len:u32 name:utf8 visible:u8 vcount:u32
 //!   tcount:u32 positions:f32*3v triangles:u32*3t mask:f32*v groups:u32*t
@@ -434,6 +436,22 @@ pub fn encode(scene: &SceneData) -> Vec<u8> {
         }
         if let Some(m) = &p.material {
             sections.push((*b"MATL", m.as_bytes().to_vec()));
+        }
+        if p.render_material.valid() && p.render_material != Default::default() {
+            sections.push((*b"PMAT", encode_render_material(p.render_material)));
+        }
+        for (slot, texture) in
+            [&p.render_textures.base_color, &p.render_textures.metallic_roughness].into_iter().enumerate()
+        {
+            if let Some(texture) = texture.as_ref().filter(|texture| texture.valid()) {
+                let mut raw = Vec::with_capacity(10 + texture.rgb.len());
+                raw.extend([1, slot as u8]);
+                for side in texture.size {
+                    raw.extend(side.to_le_bytes());
+                }
+                raw.extend(&*texture.rgb);
+                sections.push((*b"PTEX", raw));
+            }
         }
         if let Some(coat) = &p.fur {
             let tag = if coat.roots.len() > FUR1_MAX_ROOTS { *b"FUR2" } else { *b"FUR1" };
@@ -953,6 +971,53 @@ fn decode_viewport_appearance(raw: &[u8]) -> Result<Option<crate::viewport::Save
     Ok((r.remaining() == 0 && look.valid()).then_some(look))
 }
 
+const RENDER_MATERIAL_BYTES: usize = 17;
+
+/// PMAT v1: version byte, three sRGB bytes, and little-endian f32
+/// roughness, metallic and emission, then flags (bit 0: use viewport glass).
+fn encode_render_material(material: oxy_mesh::render_material::RenderMaterial) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(RENDER_MATERIAL_BYTES);
+    raw.push(1);
+    raw.extend(material.base_color);
+    for value in [material.roughness, material.metallic, material.emission] {
+        raw.extend(value.to_le_bytes());
+    }
+    raw.push(u8::from(material.use_viewport_glass));
+    raw
+}
+
+fn decode_render_material(data: &[u8]) -> Option<oxy_mesh::render_material::RenderMaterial> {
+    if data.len() != RENDER_MATERIAL_BYTES || data[0] != 1 || data[16] & !1 != 0 {
+        return None;
+    }
+    let mut r = Reader { data, pos: 4 };
+    let material = oxy_mesh::render_material::RenderMaterial {
+        base_color: data[1..4].try_into().ok()?,
+        roughness: r.f32().ok()?,
+        metallic: r.f32().ok()?,
+        emission: r.f32().ok()?,
+        use_viewport_glass: data[16] & 1 != 0,
+    };
+    material.valid().then_some(material)
+}
+
+/// PTEX v1: version, slot (0 sRGB color or 1 linear metallic-roughness),
+/// then LE width and height and tightly packed top-left RGB8.
+fn decode_render_texture(data: &[u8]) -> Option<(u8, oxy_mesh::render_material::RenderTexture)> {
+    use oxy_mesh::render_material::RenderTexture;
+    let mut r = Reader { data, pos: 0 };
+    if r.u8().ok()? != 1 {
+        return None;
+    }
+    let slot = r.u8().ok()?;
+    let size = [r.u32().ok()?, r.u32().ok()?];
+    if slot > 1 || r.remaining() != RenderTexture::byte_count(size)? {
+        return None;
+    }
+    let rgb = r.take(r.remaining()).ok()?.into();
+    Some((slot, RenderTexture { size, rgb }))
+}
+
 /// CAMR v1: version, selected id (0 for none), and camera count as u32.
 /// Each record has id, UTF-8 name length/name, output width/height, and a
 /// flag byte (bit 0 orthographic, bit 1 depth of field). The remaining
@@ -1358,11 +1423,15 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
         let fur_colors = &tag == b"FCL1";
         let fur_gradient = &tag == b"FCG1";
         let cameras = &tag == b"CAMR";
+        let render_material = &tag == b"PMAT";
+        let render_texture = &tag == b"PTEX";
         let camera_lights = &tag == b"PLIT";
         let viewport = &tag == b"VIEW";
         let viewport_appearance = &tag == b"VAPP";
         let matcap_colors = &tag == b"MCOL";
         let optional = morph
+            || render_material
+            || render_texture
             || vdm_base
             || cameras
             || fur_colors
@@ -1379,6 +1448,17 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
             return Err(Error::Corrupt("section too large".into()));
         }
         let packed = r.take(usize::try_from(packed_len).map_err(|_| truncated())?)?;
+        if render_material && (raw_len != RENDER_MATERIAL_BYTES as u64 || scene.pieces.is_empty()) {
+            log::warn!("ignoring oversized or orphaned render material");
+            continue;
+        }
+        if render_texture {
+            let side = oxy_mesh::render_material::MAX_RENDER_TEXTURE_SIDE as u64;
+            if raw_len > 10 + side * side * 3 || scene.pieces.is_empty() {
+                log::warn!("ignoring oversized or orphaned render texture");
+                continue;
+            }
+        }
         if boolean && (raw_len > crate::live_boolean::MAX_BYTES as u64 || live_boolean.is_some()) {
             log::warn!("ignoring oversized or repeated Live Boolean setup");
             continue;
@@ -1748,6 +1828,20 @@ pub fn decode_with_budget(data: &[u8], mut remaining: u64) -> Result<SceneData> 
                         Err(e) => log::warn!("ignoring damaged creases on piece {:?}: {e}", piece.name),
                     },
                     None => log::warn!("ignoring creases without a cage"),
+                }
+            }
+            b"PMAT" => {
+                if let (Some(piece), Some(material)) = (scene.pieces.last_mut(), decode_render_material(&raw)) {
+                    piece.render_material = material;
+                }
+            }
+            b"PTEX" => {
+                if let (Some(piece), Some((slot, texture))) = (scene.pieces.last_mut(), decode_render_texture(&raw)) {
+                    if slot == 0 {
+                        piece.render_textures.base_color = Some(texture);
+                    } else {
+                        piece.render_textures.metallic_roughness = Some(texture);
+                    }
                 }
             }
             b"MATL" => {
@@ -3324,6 +3418,8 @@ fn decode_piece(raw: &[u8]) -> Result<PieceData> {
         curve: None,
         strokes: None,
         material: None,
+        render_material: Default::default(),
+        render_textures: Default::default(),
         matcap_color: None,
         instancers: Vec::new(),
         fur: None,
@@ -3597,6 +3693,45 @@ pub fn load(path: &Path) -> Result<SceneData> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn render_material_round_trips_and_corruption_keeps_the_piece_readable() {
+        use oxy_mesh::render_material::RenderMaterial;
+        let mut piece = crate::Piece::new("Metal", oxy_mesh::primitives::icosphere(1, 1.0));
+        piece.material = Some("preset:terracotta".into());
+        piece.render_material = RenderMaterial {
+            base_color: [200, 80, 126],
+            metallic: 0.9,
+            roughness: 0.17,
+            emission: 1.5,
+            use_viewport_glass: true,
+        };
+        piece.render_textures.base_color =
+            Some(oxy_mesh::render_material::RenderTexture { size: [2, 1], rgb: [255, 0, 0, 0, 0, 255].into() });
+        piece.render_textures.metallic_roughness =
+            Some(oxy_mesh::render_material::RenderTexture { size: [1, 1], rgb: [0, 100, 240].into() });
+        let scene = crate::Scene::new(piece);
+        let mut bytes = encode(&scene.to_data());
+        let loaded = crate::Scene::from_data(decode(&bytes).unwrap()).unwrap();
+        assert_eq!(loaded.active().render_material, scene.active().render_material);
+        assert_eq!(loaded.active().render_textures, scene.active().render_textures);
+        assert_eq!(loaded.active().material, scene.active().material);
+
+        let section = bytes.windows(4).position(|tag| tag == b"PMAT").unwrap();
+        bytes[section + 20] ^= 1; // Damage the section CRC.
+        let loaded = crate::Scene::from_data(decode(&bytes).unwrap()).unwrap();
+        assert_eq!(loaded.active().render_material, RenderMaterial::default());
+        assert_eq!(loaded.active().render_textures, scene.active().render_textures);
+        let section = bytes.windows(4).position(|tag| tag == b"PTEX").unwrap();
+        bytes[section + 20] ^= 1;
+        let loaded = crate::Scene::from_data(decode(&bytes).unwrap()).unwrap();
+        assert!(loaded.active().render_textures.base_color.is_none());
+        assert_eq!(
+            loaded.active().render_textures.metallic_roughness,
+            scene.active().render_textures.metallic_roughness
+        );
+        assert_eq!(loaded.active().material, scene.active().material);
+    }
+
     #[test]
     fn fur_effects_save_curves_and_skip_damaged_effects() {
         use oxy_mesh::fur::{Coat, Lock, LockStyle, Settings};
@@ -4142,6 +4277,8 @@ mod tests {
                     curve: None,
                     strokes: None,
                     material: None,
+                    render_material: Default::default(),
+                    render_textures: Default::default(),
                     matcap_color: None,
                     instancers: Vec::new(),
                     fur: None,
@@ -4166,6 +4303,8 @@ mod tests {
                     curve: None,
                     strokes: None,
                     material: None,
+                    render_material: Default::default(),
+                    render_textures: Default::default(),
                     matcap_color: None,
                     instancers: Vec::new(),
                     fur: None,
@@ -4395,6 +4534,8 @@ mod tests {
                 parts: Vec::new(),
             }),
             material: None,
+            render_material: Default::default(),
+            render_textures: Default::default(),
             matcap_color: None,
             instancers: Vec::new(),
             fur: None,
@@ -5306,6 +5447,8 @@ mod tests {
                 curve: None,
                 strokes: None,
                 material: None,
+                render_material: Default::default(),
+                render_textures: Default::default(),
                 matcap_color: None,
                 instancers: Vec::new(),
                 fur: None,

@@ -192,6 +192,14 @@ enum DialogReply {
         doc_id: u64,
         path: Option<PathBuf>,
     },
+    LoadRenderTexture {
+        request: crate::shot_preview::TextureRequest,
+        texture: Option<Result<oxy_mesh::render_material::RenderTexture, String>>,
+    },
+    SavedShot {
+        label: &'static str,
+        result: Option<Result<PathBuf, String>>,
+    },
     ExportScreenshot {
         format: crate::snapshot::Format,
         source: crate::snapshot::Source,
@@ -695,6 +703,7 @@ impl App {
         } else {
             wgpu::PresentMode::AutoVsync
         };
+        self.editor.shot_preview.gpu = Some(oxy_render::path_trace::GpuPreview::new(&device, &queue));
         surface.configure(&device, &config);
 
         let mut viewport = ViewportRenderer::new(&device, &queue, view_format);
@@ -2116,6 +2125,47 @@ impl App {
                     path,
                 });
             }
+            UiAction::LoadRenderTexture(request) => {
+                if self.dialog_active {
+                    return;
+                }
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_title(request.label())
+                    .add_filter("Texture", &["png", "jpg", "jpeg"]);
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.pick_file(), move |path| DialogReply::LoadRenderTexture {
+                    request,
+                    texture: path.map(|path| request.load(&path)),
+                });
+            }
+            UiAction::SaveShot(output) => {
+                use crate::shot_preview::RenderOutput;
+                if self.dialog_active {
+                    ed.status = "Wait for the current file operation to finish".into();
+                    return;
+                }
+                let document = ed.documents[ed.active_document].id;
+                let Some(image) = ed.shot_preview.output(document, output) else { return };
+                let (label, suffix) = match output {
+                    RenderOutput::Preview => ("render preview", "preview"),
+                    RenderOutput::Image => ("rendered image", "render"),
+                };
+                let name = ed.path.as_ref().and_then(|p| p.file_stem()).unwrap_or_else(|| "sculpt".as_ref());
+                let extension = image.extension();
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_title(format!("Save {label}"))
+                    .add_filter(image.label(), &[extension])
+                    .set_file_name(format!("{}-{suffix}.{extension}", name.to_string_lossy()));
+                if let Some(g) = &self.gfx {
+                    dialog = dialog.set_parent(&g.window);
+                }
+                self.spawn_dialog(dialog.save_file(), move |path| DialogReply::SavedShot {
+                    label,
+                    result: path.map(|path| image.save(path)),
+                });
+            }
             UiAction::RunScript => {
                 if self.dialog_active {
                     return;
@@ -2308,6 +2358,16 @@ impl App {
                     Ok(path) => self.screenshot_request = Some(crate::snapshot::Request { path, format, source }),
                     Err(e) => self.editor.status = e,
                 },
+                DialogReply::LoadRenderTexture { request, texture: Some(result) } => match result {
+                    Ok(texture) => request.apply(&mut self.editor, Some(texture)),
+                    Err(error) => self.editor.status = format!("Could not load the render texture: {error}"),
+                },
+                DialogReply::SavedShot { label, result: Some(result) } => {
+                    self.editor.status = match result {
+                        Ok(path) => format!("Saved {label} to {}", path.display()),
+                        Err(error) => format!("Could not save {label}: {error}"),
+                    };
+                }
                 DialogReply::RunScript(Some(p)) => {
                     self.run_python_script(&p);
                 }

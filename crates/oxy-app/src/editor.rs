@@ -1653,6 +1653,7 @@ pub struct Editor {
     pub show_symmetry: bool,
     pub show_references: bool,
     pub(crate) show_saved_cameras: bool,
+    pub(crate) shot_preview: crate::shot_preview::Preview,
     pub reference_alignment: Option<crate::references::Alignment>,
     reference_pick_pressed: bool,
     /// Set by the UI: export this part to a file.
@@ -2059,6 +2060,7 @@ impl Default for Editor {
             show_symmetry: false,
             show_references: false,
             show_saved_cameras: false,
+            shot_preview: Default::default(),
             reference_alignment: None,
             reference_pick_pressed: false,
             request_export_part: None,
@@ -3180,7 +3182,9 @@ impl Editor {
         let Some(p) = self.pointer else { return };
         self.finish_released_stroke();
         if self.viewing_shot().is_some() {
-            if self.shot_unlocked() {
+            if self.shot_focus_pick && button == PointerButton::Primary {
+                self.pick_shot_focus(p);
+            } else if self.shot_unlocked() {
                 self.navigate_preview(button);
             }
             return;
@@ -6368,6 +6372,12 @@ impl Editor {
     pub(crate) fn replace_document(&mut self, scene: Scene, path: Option<PathBuf>) {
         let comparison = self.oxymorph_comparison().is_some();
         self.pointer_up();
+        self.shot_preview.close_document(self.documents[self.active_document].id);
+        self.shot_view = false;
+        self.shot_edit_before = None;
+        self.shot_focus_marker = None;
+        self.shot_focus_pick = false;
+        self.movable_shot = None;
         self.job = None;
         self.oxymorph = None;
         self.vdm_base = None;
@@ -6658,6 +6668,7 @@ impl Editor {
         self.documents[index].job = None;
 
         let doc_id = self.documents[index].id;
+        self.shot_preview.close_document(doc_id);
         for p in &mut self.wasm_plugins {
             if p.preview.as_ref().is_some_and(|pv| pv.doc_id == doc_id) {
                 p.preview = None;
@@ -8075,6 +8086,8 @@ impl Editor {
                 multires,
                 material,
                 matcap_color: src.matcap_color,
+                render_material: src.render_material,
+                render_textures: src.render_textures.clone(),
                 fur_colors: src.fur_colors,
                 ..Piece::new(name.clone(), mesh)
             },
@@ -10799,6 +10812,8 @@ impl Editor {
                 let name = doc.scene.unique_name(&format!("{} fur bake", piece.name));
                 let mut baked = Piece::new(name, bake.mesh);
                 baked.material = piece.material.clone();
+                baked.render_material = piece.render_material;
+                baked.render_textures = piece.render_textures.clone();
                 baked.matcap_color = piece.matcap_color;
                 baked.symmetry_center = piece.symmetry_center;
                 baked.symmetry = piece.symmetry;
@@ -12567,6 +12582,28 @@ fn base_mesh(bytes: &[u8]) -> Mesh {
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    #[test]
+    fn presentation_material_edits_are_undoable_and_duplicates_are_independent() {
+        let mut ed = editor();
+        let piece = ed.scene.active().id;
+        let viewport_material = ed.scene.active().material.clone();
+        let initial = ed.scene.active().render_material;
+        let chrome = oxy_mesh::render_material::RenderMaterial { metallic: 1.0, roughness: 0.12, ..initial };
+        ed.set_render_material(piece, chrome, true);
+        ed.set_render_material(piece, oxy_mesh::render_material::RenderMaterial { roughness: 0.2, ..chrome }, false);
+        ed.undo_scene();
+        assert_eq!(ed.scene.active().render_material, initial);
+        ed.redo_scene();
+        assert_eq!(ed.scene.active().render_material.roughness, 0.2);
+        assert_eq!(ed.scene.active().material, viewport_material);
+        ed.duplicate_active(None);
+        assert_eq!(ed.scene.active().render_material.metallic, 1.0);
+        let copy = ed.scene.active().id;
+        ed.set_render_material(copy, initial, true);
+        assert_eq!(ed.scene.get(piece).unwrap().render_material.metallic, 1.0);
+        assert_eq!(ed.scene.active().render_material, initial);
+    }
+
     #[test]
     fn saved_camera_navigation_is_opt_in_per_shot_and_leaves_sculpting_alone() {
         let mut e = editor();
