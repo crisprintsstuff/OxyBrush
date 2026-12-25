@@ -3206,6 +3206,17 @@ impl Editor {
             }
             self.activate_pane_at(p);
         }
+        // An extrusion owns the viewport until it is applied or cancelled.
+        // Resolve split-view focus before projecting the pick or gizmo.
+        if self.svg_draft.is_some() && !comparison {
+            if button == PointerButton::Primary
+                && (crate::svg_ui::pick_surface(self, p) || crate::svg_ui::start_gizmo_drag(self, p))
+            {
+                return;
+            }
+            self.navigate_preview(button);
+            return;
+        }
         if crate::measure_ui::pointer_down(self, p, button) {
             self.orbit_picked = false;
             return;
@@ -4564,6 +4575,9 @@ impl Editor {
     /// Returns true if anything changed that needs a redraw.
     pub fn pointer_moved(&mut self, pos: Vec2) -> bool {
         let prev = self.pointer.replace(pos);
+        if crate::svg_ui::move_gizmo(self, pos) {
+            return true;
+        }
         if self.viewing_shot().is_some() {
             return self.shot_navigation().is_some_and(|action| self.drag_shot(action, pos - prev.unwrap_or(pos)));
         }
@@ -5082,6 +5096,9 @@ impl Editor {
     }
 
     fn finish_pointer_gesture(&mut self, background: bool) {
+        if crate::svg_ui::end_gizmo(self, false) {
+            return;
+        }
         if matches!(self.drag, Drag::ClothPull) {
             self.cloth_brush_end(background);
             return;
@@ -5298,6 +5315,9 @@ impl Editor {
 
     /// Cancel an in-progress drag without applying it (Escape).
     pub fn cancel_drag(&mut self) {
+        if crate::svg_ui::end_gizmo(self, true) {
+            return;
+        }
         if self.cloth.is_some() || (self.cloth_brush && matches!(self.drag, Drag::None)) {
             self.cloth_cancel();
             self.cloth_brush = false;
@@ -11192,6 +11212,10 @@ impl Editor {
             _ if self.poly_edit.is_some() => (base_pivot, self.poly_gizmo_rotation()),
             _ => (base_pivot, self.custom_gizmo_rotation.unwrap_or(Mat3::IDENTITY)),
         };
+        self.gizmo_layout_at(mode, pivot, rot)
+    }
+
+    pub(crate) fn gizmo_layout_at(&self, mode: GizmoMode, pivot: Vec3, rot: Mat3) -> Option<pose::Layout> {
         let size = self.canvas_size();
         let center = self.camera.project(pivot, size)?;
         let length = pose::HANDLE_PT * self.pixels_per_point * self.camera.world_per_pixel(pivot, size.y);
@@ -11262,6 +11286,49 @@ impl Editor {
         });
         let scale_ring = combined.then_some(pose::SCALE_RING_PT * self.pixels_per_point);
         Some(pose::Layout { pivot, center, axes, planes, axis_dirs, length, rings, cubes, scale_ring })
+    }
+
+    pub(crate) fn gizmo_drag_input(
+        &self,
+        layout: &pose::Layout,
+        mode: GizmoMode,
+        handle: Handle,
+        local: Vec2,
+    ) -> pose::DragInput {
+        let (mode, axis_handle) = pose::operation(mode, handle);
+        let screen_axis = match (mode, axis_handle) {
+            (GizmoMode::Rotate, Handle::Axis(axis)) => layout.rings.as_ref().and_then(|r| r.tangent_at(axis, local)),
+            (GizmoMode::Rotate, Handle::Center) => Some(local - layout.center),
+            (GizmoMode::Scale, Handle::Axis(axis)) if matches!(handle, Handle::ScaleAxis(_)) => {
+                layout.cubes[axis].map(|p| p - layout.center)
+            }
+            (_, Handle::Axis(axis)) => layout.axes[axis].map(|p| p - layout.center),
+            _ => None,
+        };
+        let screen_plane = match axis_handle {
+            Handle::Plane(axis) => {
+                let (a, b) = pose::plane_axes(axis);
+                let project = |i: usize| {
+                    self.camera.project(layout.pivot + layout.length * layout.axis_dirs[i], self.canvas_size())
+                };
+                project(a).zip(project(b)).map(|(a, b)| (a - layout.center, b - layout.center))
+            }
+            _ => None,
+        };
+        pose::DragInput {
+            mode,
+            handle: axis_handle,
+            delta: Vec2::ZERO,
+            screen_axis,
+            screen_plane,
+            axis_dirs: layout.axis_dirs,
+            length: layout.length,
+            right: self.camera.forward().cross(self.camera.up()).normalize_or_zero(),
+            up: self.camera.up(),
+            forward: self.camera.forward(),
+            world_per_px: self.camera.world_per_pixel(layout.pivot, self.canvas_size().y),
+            snap: None,
+        }
     }
 
     /// The gizmo pivot when not dragging: the one you placed, or the mask
@@ -11790,7 +11857,11 @@ impl Editor {
                 E::None
             }
             C::Cancel => {
-                if matches!(self.drag, Drag::None) && crate::measure_ui::active(self) {
+                if matches!(self.drag, Drag::None) && self.svg_draft.is_some() {
+                    if !crate::svg_ui::end_gizmo(self, true) {
+                        crate::svg_ui::cancel(self);
+                    }
+                } else if matches!(self.drag, Drag::None) && crate::measure_ui::active(self) {
                     self.measure = None;
                 } else {
                     self.cancel_drag();
@@ -12671,6 +12742,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn extrusion_preview_orbits_instead_of_sculpting_behind_the_draft() {
+        let mut ed = editor();
+        let mesh = ed.scene.active().mesh.to_data();
+        let eye = ed.camera.eye();
+        crate::svg_ui::start_text(&mut ed);
+        center(&mut ed);
+        ed.pointer_down(PointerButton::Primary);
+        ed.pointer_moved(Vec2::new(455.0, 330.0));
+        ed.pointer_released();
+        assert_ne!(ed.camera.eye(), eye);
+        assert_eq!(ed.scene.active().mesh.to_data(), mesh);
+        ed.perform_command(CommandId::Cancel);
+        assert!(ed.svg_draft.is_none());
+        assert!(!ed.can_undo());
+    }
 
     #[test]
     fn text_and_svg_commands_preview_solid_openings_and_reopen_without_sources() {

@@ -3,7 +3,7 @@ use crate::editor::Editor;
 use egui::DragValue;
 use oxy_io::{
     svg::StrokeAlignment,
-    text::{self, Alignment, Layout, Outline},
+    text::{self, Alignment, Baseline, Layout, Outline},
 };
 use oxy_mesh::Mesh;
 use std::path::Path;
@@ -89,6 +89,12 @@ impl Preview {
             job: None,
             error: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_baseline(&mut self, baseline: Baseline) {
+        self.settings.layout.baseline = baseline;
+        self.changed();
     }
 
     pub(crate) fn is_current(&self) -> bool {
@@ -218,6 +224,7 @@ impl Preview {
                 }
             });
         }
+        changed |= baseline_controls(ui, &mut self.settings.layout.baseline);
         if changed {
             self.changed();
         }
@@ -238,6 +245,41 @@ impl Preview {
         }
         file
     }
+}
+
+pub(crate) fn baseline_controls(ui: &mut egui::Ui, baseline: &mut Baseline) -> bool {
+    let previous = *baseline;
+    ui.horizontal(|ui| {
+        ui.label("Path");
+        for (choice, label) in [
+            (Baseline::Straight, "Straight"),
+            (Baseline::Circle { sweep_degrees: 60.0 }, "Circle"),
+            (Baseline::Curve { left_height: 0.2, right_height: -0.2 }, "Curve"),
+        ] {
+            if ui.selectable_label(std::mem::discriminant(baseline) == std::mem::discriminant(&choice), label).clicked()
+                && std::mem::discriminant(baseline) != std::mem::discriminant(&choice)
+            {
+                *baseline = choice;
+            }
+        }
+    });
+    match baseline {
+        Baseline::Straight => {}
+        Baseline::Circle { sweep_degrees } => {
+            ui.horizontal(|ui| {
+                ui.label("Arc sweep");
+                ui.add(DragValue::new(sweep_degrees).range(15.0..=330.0).speed(1.0).suffix("°"));
+            });
+        }
+        Baseline::Curve { left_height, right_height } => {
+            ui.horizontal(|ui| {
+                ui.label("Curve handles");
+                ui.add(DragValue::new(left_height).range(-1.0..=1.0).speed(0.01).prefix("Left "));
+                ui.add(DragValue::new(right_height).range(-1.0..=1.0).speed(0.01).prefix("Right "));
+            });
+        }
+    }
+    previous != *baseline
 }
 
 pub(crate) fn imported(ed: &mut Editor, doc_id: u64, draft_id: u64, result: Result<InputFile, String>) {

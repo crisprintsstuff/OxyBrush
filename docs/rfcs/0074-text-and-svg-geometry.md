@@ -1,6 +1,6 @@
 # RFC 0074 · Text and SVG geometry
 
-**Status** · Stable desktop port of straight text and SVG extrusion. [Beta request #154](https://github.com/crisprintsstuff/OxyBrush-Beta/issues/154)
+**Status** · Stable desktop port with paths, placement, transform gizmos and edge finishes. [Beta request #154](https://github.com/crisprintsstuff/OxyBrush-Beta/issues/154)
 
 ## Workflow
 
@@ -68,6 +68,37 @@ resources, scripts, external font references, and animation as
 unsupported. Bound input and flattened path complexity and build large
 previews off the UI thread.
 Apply the newest preview for the current document only.
+
+## Placement and edge finishes
+
+**Path** offers a straight baseline, a circle with a 15° to 330° sweep,
+and a cubic curve with two adjustable heights. Each shaped text cluster
+turns with the path tangent. SVG paths bend as a single mesh. Reduce
+the sweep or the heights if a bend would fold the caps.
+
+**Pick tangent** aligns the extrusion with the visible surface at a click.
+**Pick conformed** projects the extrusion onto a snapshot of that piece
+(up to one million triangles). The draft follows the surface along the
+picked normal. Adjust **Size**, **Offset** and **Rotation** and pick again
+if the model changes. Shrink the artwork or use tangent placement if
+part of the outline misses the surface.
+
+For free and tangent placement, enable **Transform gizmo**. Drag arrows
+to move, rings to rotate and cubes to scale. Shift snaps the drag. Escape
+during a drag restores its starting position. **Reset gizmo transform**
+keeps the numeric settings. Conformed drafts use numeric controls so the
+placement stays on the surface. Drag off the handles to navigate.
+
+**Edges** applies a chamfer or a four-segment fillet before bending
+or projecting the mesh. Set the front and back radii separately in model
+units. Zero leaves that edge sharp. Their sum must be less than the
+depth and the inset must fit the outline. The finished front and back
+edges each get a face group.
+
+While geometry is being rebuilt, the last valid preview stays visible.
+Only the current result can be applied. Apply transfers the displayed
+mesh directly into the project. Undo and Redo restore the scene without
+running projection or loading the source artwork again.
 
 ## Acceptance
 

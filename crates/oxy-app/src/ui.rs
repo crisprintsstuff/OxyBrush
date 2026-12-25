@@ -5037,6 +5037,12 @@ const AXIS_COLORS: [Color32; 3] =
 
 /// Transform gizmo over the model, plus its mode bar at the bottom of the viewport.
 fn transform_gizmo(ctx: &egui::Context, ed: &mut Editor, canvas: egui::Rect) {
+    if ed.svg_draft.is_some() {
+        if let Some(layout) = crate::svg_ui::gizmo_layout(ed) {
+            paint_transform_gizmo(ctx, ed, canvas, GizmoMode::Combined, layout);
+        }
+        return;
+    }
     if ed.scene.pieces.is_empty() {
         return;
     }
@@ -5131,6 +5137,16 @@ fn transform_gizmo(ctx: &egui::Context, ed: &mut Editor, canvas: egui::Rect) {
                 });
         });
     let Some(layout) = ed.gizmo_layout() else { return };
+    paint_transform_gizmo(ctx, ed, canvas, mode, layout);
+}
+
+fn paint_transform_gizmo(
+    ctx: &egui::Context,
+    ed: &Editor,
+    canvas: egui::Rect,
+    mode: GizmoMode,
+    layout: crate::pose::Layout,
+) {
     let ppp = ed.pixels_per_point;
     let origin = Vec2::new(ed.canvas[0], ed.canvas[1]);
     let to_pt = |v: Vec2| egui::pos2((v.x + origin.x) / ppp, (v.y + origin.y) / ppp);

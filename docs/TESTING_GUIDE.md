@@ -227,6 +227,14 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
 4. Save an .oxb, move the test font and SVG out of reach and reopen. Check the applied pieces against their original shapes. Try both commands from Find command and confirm each tab retains its own draft.
 5. Load malformed artwork or an SVG containing an external image. Check that the error leaves the last valid preview intact.
 
+### Curves, placement and edge finishes
+
+1. Type **A O B**, choose **Circle** and adjust the sweep. Switch to **Curve** and move both handles. Check that the counters remain open. Repeat on a wide SVG with a shallow curve.
+2. Choose **Pick tangent** and click a sphere. Enable **Transform gizmo**, move the draft, turn it and scale one axis. Cancel a drag with Escape. Drag off a handle and confirm the camera moves without sculpting the sphere.
+3. Try **Pick conformed** with a small draft. Orbit and check the fit. Increase the size until the projection misses, then reduce it. Check that Apply stays disabled until the latest preview succeeds.
+4. In **Edges**, try unequal front and back radii with both profiles. Set one radius to zero and check for a sharp edge. Try a sum larger than the depth and check that the error preserves the previous mesh.
+5. Apply a finished draft, Undo, Redo and reopen the saved .oxb. Compare placement, silhouette, openings and face groups against the preview.
+
 ## Portable VDM presets
 
 1. Load a copy of a signed RGB EXR with **Stroke > Load VDM EXR…**. Set a distinctive size, strength, falloff and pressure curve. Stamp a dense mesh once, record the result and undo.

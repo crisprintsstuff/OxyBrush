@@ -6,6 +6,8 @@
 > Effort is part-time weeks for one experienced contributor and is an
 > estimate, not a promise.
 >
+> [Curved text, surface placement and edge finishes](rfcs/0074-text-and-svg-geometry.md#placement-and-edge-finishes) on Stable. Last updated 2026-12-24.
+>
 > [Text and SVG extrusion](rfcs/0074-text-and-svg-geometry.md) on Stable. Last updated 2026-12-24.
 >
 > [Portable VDM presets](rfcs/0084-vdm-stamps.md#portable-presets) on Stable. Last updated 2026-12-24.
@@ -135,6 +137,7 @@ The fundamentals that most separate OxyBrush from mature sculpting tools, plus t
 |---|---|---|
 | **Dynamic topology** | ✅ First version, **Dynamic detail** ([RFC 0006](rfcs/0006-dynamic-detail.md)): sculpting brushes split and collapse edges under the brush, detail relative to brush size, symmetry, masks, one undo step per stroke; smooth up to a few hundred thousand triangles. ✅ Even triangles: edge flips, relaxation along the surface and curved splits, and refining stays at the brush. ⏳ Incremental chunk-local edits (no full rebuild) for large meshes, constant detail and detail flood fill | 3–5 wk left |
 | **Vertex color painting** | ✅ Paint brush, fills (all / cavities / peaks) respecting the mask, saved in projects. ✅ Color Filter (hue/sat/value/brightness/contrast/smooth/RGB). ✅ **Also paint** on sculpt brushes ([RFC 0052](rfcs/0052-also-paint.md)). ✅ Kept through remesh, merge, booleans and decimate. ✅ In glTF/GLB, PLY and OBJ exports. ⏳ Materials per region | 1–2 wk left |
+| **[Extrusion placement and edges](rfcs/0074-text-and-svg-geometry.md#placement-and-edge-finishes)** | ✅ Curve text and SVG paths, place drafts on a surface, transform them interactively and finish both edges with chamfers or fillets. |
 | **[Text and SVG extrusion](rfcs/0074-text-and-svg-geometry.md)** | ✅ Extrude lettering, filled artwork and strokes with live previews, separate cap and wall groups and a single Undo step. |
 | **[Portable VDM presets](rfcs/0084-vdm-stamps.md#portable-presets)** | ✅ Share a signed displacement map and its brush settings together in one `.oxbrush` file. |
 | **[VDM baking](rfcs/0084-vdm-stamps.md#baking-a-sculpted-plane)** | ✅ Capture a plane, keep its reference in the project and export signed RGB EXRs with optional edge fading. |
