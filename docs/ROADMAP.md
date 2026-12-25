@@ -78,6 +78,7 @@ Legend: ✅ done · 🚧 in progress · ⏳ planned · 🔬 research
 
 ## Completed
 
+- ✅ **[Presentation rendering](rfcs/0066-path-traced-presentation.md#render-a-saved-shot)** on Stable. Progressive CPU and GPU previews, saved lens and lighting controls, background full-resolution CPU rendering, cancellation and PNG/HDR export. Last updated 2026-12-24.
 - ✅ **Saved cameras.** Orbit, pan and zoom a named shot with **Move camera**, undo each drag, reopen the shot and export a framed viewport PNG through **View > Saved cameras…**. Last updated 2026-12-24. [RFC 0066](rfcs/0066-path-traced-presentation.md)
 
 ## Phase 0 — Foundations ✅

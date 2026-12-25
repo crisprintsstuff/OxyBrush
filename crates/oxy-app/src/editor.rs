@@ -1653,6 +1653,7 @@ pub struct Editor {
     pub show_symmetry: bool,
     pub show_references: bool,
     pub(crate) show_saved_cameras: bool,
+    pub(crate) shot_preview: crate::shot_preview::Preview,
     pub reference_alignment: Option<crate::references::Alignment>,
     reference_pick_pressed: bool,
     /// Set by the UI: export this part to a file.
@@ -2059,6 +2060,7 @@ impl Default for Editor {
             show_symmetry: false,
             show_references: false,
             show_saved_cameras: false,
+            shot_preview: Default::default(),
             reference_alignment: None,
             reference_pick_pressed: false,
             request_export_part: None,
@@ -3180,7 +3182,9 @@ impl Editor {
         let Some(p) = self.pointer else { return };
         self.finish_released_stroke();
         if self.viewing_shot().is_some() {
-            if self.shot_unlocked() {
+            if self.shot_focus_pick && button == PointerButton::Primary {
+                self.pick_shot_focus(p);
+            } else if self.shot_unlocked() {
                 self.navigate_preview(button);
             }
             return;
@@ -6368,6 +6372,12 @@ impl Editor {
     pub(crate) fn replace_document(&mut self, scene: Scene, path: Option<PathBuf>) {
         let comparison = self.oxymorph_comparison().is_some();
         self.pointer_up();
+        self.shot_preview.close_document(self.documents[self.active_document].id);
+        self.shot_view = false;
+        self.shot_edit_before = None;
+        self.shot_focus_marker = None;
+        self.shot_focus_pick = false;
+        self.movable_shot = None;
         self.job = None;
         self.oxymorph = None;
         self.vdm_base = None;
@@ -6658,6 +6668,7 @@ impl Editor {
         self.documents[index].job = None;
 
         let doc_id = self.documents[index].id;
+        self.shot_preview.close_document(doc_id);
         for p in &mut self.wasm_plugins {
             if p.preview.as_ref().is_some_and(|pv| pv.doc_id == doc_id) {
                 p.preview = None;

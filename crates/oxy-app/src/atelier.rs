@@ -285,6 +285,9 @@ fn workflow_controls(ui: &mut Ui, ed: &mut Editor, busy: bool) {
             }
         }
         Workspace::Presentation => {
+            if ui.button("Saved cameras…").clicked() {
+                ed.show_saved_cameras = true;
+            }
             crate::shot_camera::view_button(ui, ed);
             presentation_actions(ui, ed);
         }

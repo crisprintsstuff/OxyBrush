@@ -11,6 +11,7 @@ mod glass;
 use oxy_mesh::hard_edges;
 pub mod lighting;
 mod modeling;
+pub mod path_trace;
 mod reference;
 mod residency;
 pub use residency::MeshView;
