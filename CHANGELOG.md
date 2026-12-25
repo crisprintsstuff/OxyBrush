@@ -8,6 +8,7 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 - **Curved lettering and surface placement.** Bend text and SVG artwork along a circle or cubic curve. Position the draft with a transform gizmo, align it to a tangent or fit it to the model. Set separate front and back radii for chamfers or fillets. **Apply** keeps the finished preview in one Undo step.
 - **Text and SVG extrusion.** Turn typed lettering, local fonts and SVG fills or strokes into solid mesh pieces from **Pieces > Add**. Preview and adjust the extrusion, then apply it in one Undo step. The project keeps the mesh with separate face groups for the caps and walls.
+- **Render materials.** Give each piece its own base color, roughness, metallic and emission settings under **Materials > Render**. Use viewport glass for transmission or add UV maps to a solid surface. Maps travel with the project.
 - **Presentation rendering.** Preview a saved shot with progressive CPU or GPU rendering, set focus, depth of field, exposure and lighting, then render at the camera’s output size. Save PNG or Radiance HDR images up to 16 megapixels.
 - **Move camera.** In **View > Saved cameras…**, enter Camera view and turn on **Move camera** to orbit, pan and zoom the shot. Each drag is one undo step and leaves the sculpt view in place.
 - **Portable VDM brushes.** Save or export a VDM stamp from **Brush > Presets…**. The `.oxbrush` file carries the full-precision displacement map and brush settings. Import it on another machine and stamp without the original EXR.

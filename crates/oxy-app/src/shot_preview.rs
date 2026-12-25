@@ -3,7 +3,7 @@
 use crate::editor::Editor;
 use glam::{Mat4, Vec3};
 use oxy_doc::{Scene, cameras::Shot};
-use oxy_mesh::render_material::RenderMaterial;
+use oxy_mesh::render_material::{MAX_RENDER_TEXTURE_SIDE, RenderMaterial, RenderTexture, RenderTextures};
 use oxy_render::lighting::Lighting;
 use oxy_render::path_trace::{self, GpuPreview, Material, TraceCamera, TraceLighting, TraceScene, Triangle, Vertex};
 use std::sync::{
@@ -64,6 +64,7 @@ pub(crate) struct Preview {
     pub(crate) gpu: Option<GpuPreview>,
     use_gpu: bool,
     pub(crate) save_requested: Option<RenderOutput>,
+    pub(crate) texture_requested: Option<TextureRequest>,
 }
 
 impl Default for Preview {
@@ -76,6 +77,7 @@ impl Default for Preview {
             gpu: None,
             use_gpu: false,
             save_requested: None,
+            texture_requested: None,
         }
     }
 }
@@ -289,10 +291,13 @@ struct Instances {
 }
 
 fn piece_material(piece: &oxy_doc::Piece) -> Material {
-    Material {
-        glass: piece.material.as_deref().and_then(oxy_render::GlassMaterial::from_key),
-        ..RenderMaterial::default().into()
-    }
+    let surface = piece.render_material;
+    let glass = if surface.use_viewport_glass {
+        piece.material.as_deref().and_then(oxy_render::GlassMaterial::from_key)
+    } else {
+        None
+    };
+    Material { surface, glass, textures: piece.render_textures.clone() }
 }
 
 fn instancers(scene: &Scene) -> impl Iterator<Item = (u64, &oxy_doc::Instancer)> {
@@ -347,7 +352,7 @@ fn snapshot(
         let material = geometry.materials.len() as u32;
         geometry.materials.push(piece_material(piece));
         geometry.vertices.extend(vertices(&piece.mesh, paint));
-        geometry.triangles.extend(triangles(&piece.mesh, material, first));
+        geometry.triangles.extend(triangles(&piece.mesh, material, first, !piece.render_textures.is_empty()));
     }
     for draw in copies.into_iter().filter(|draw| !draw.transforms.is_empty()) {
         let Some(piece) = scene.get(draw.source) else { continue };
@@ -355,7 +360,7 @@ fn snapshot(
         geometry.materials.push(piece_material(piece));
         geometry.instances.push(Instances {
             vertices: vertices(&piece.mesh, paint).collect(),
-            triangles: triangles(&piece.mesh, material, 0).collect(),
+            triangles: triangles(&piece.mesh, material, 0, !piece.render_textures.is_empty()).collect(),
             transforms: draw.transforms,
         });
     }
@@ -373,12 +378,14 @@ fn vertices(mesh: &oxy_mesh::Mesh, paint: bool) -> impl Iterator<Item = Vertex> 
     })
 }
 
-fn triangles(mesh: &oxy_mesh::Mesh, material: u32, first: u32) -> impl Iterator<Item = Triangle> + '_ {
-    mesh.triangles.iter().zip(mesh.hidden()).filter(|(_, hidden)| !**hidden).map(move |(face, _)| Triangle {
-        vertices: face.map(|i| i + first),
-        material,
-        uv: None,
-    })
+fn triangles(mesh: &oxy_mesh::Mesh, material: u32, first: u32, textured: bool) -> impl Iterator<Item = Triangle> + '_ {
+    mesh.triangles.iter().zip(mesh.hidden()).enumerate().filter(|(_, (_, hidden))| !**hidden).map(
+        move |(i, (face, _))| Triangle {
+            vertices: face.map(|i| i + first),
+            material,
+            uv: if textured { mesh.uvs().get(i).copied() } else { None },
+        },
+    )
 }
 
 impl Geometry {
@@ -655,6 +662,171 @@ pub(crate) fn controls(ui: &mut egui::Ui, ed: &mut Editor) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextureSlot {
+    BaseColor,
+    MetallicRoughness,
+}
+
+impl TextureSlot {
+    fn label(self) -> &'static str {
+        match self {
+            Self::BaseColor => "Base color map",
+            Self::MetallicRoughness => "Metallic-roughness map",
+        }
+    }
+
+    fn get(self, textures: &mut RenderTextures) -> &mut Option<RenderTexture> {
+        match self {
+            Self::BaseColor => &mut textures.base_color,
+            Self::MetallicRoughness => &mut textures.metallic_roughness,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TextureRequest {
+    document: u64,
+    piece: u64,
+    slot: TextureSlot,
+}
+
+impl TextureRequest {
+    pub(crate) fn label(self) -> &'static str {
+        self.slot.label()
+    }
+
+    pub(crate) fn load(self, path: &std::path::Path) -> Result<RenderTexture, String> {
+        use std::io::Read;
+        const MAX_FILE: u64 = 64 << 20;
+        let mut input = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_FILE + 1).read_to_end(&mut input))
+            .map_err(|error| error.to_string())?;
+        if input.len() as u64 > MAX_FILE {
+            return Err("Use a texture file smaller than 64 MiB.".into());
+        }
+        let (width, height, rgba) = crate::matcaps::decode_bytes_limited(&input, MAX_RENDER_TEXTURE_SIDE)?;
+        let rgb: Vec<_> = rgba.as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
+        Ok(RenderTexture { size: [width, height], rgb: rgb.into() })
+    }
+
+    pub(crate) fn apply(self, ed: &mut Editor, texture: Option<RenderTexture>) {
+        let Some(doc) = ed.documents.iter_mut().find(|doc| doc.id == self.document) else { return };
+        let Some(piece) = doc.scene.get_mut(self.piece) else { return };
+        if texture.as_ref().is_some_and(|map| !map.valid()) {
+            return;
+        }
+        let previous = piece.render_textures.clone();
+        let slot = self.slot.get(&mut piece.render_textures);
+        if *slot == texture {
+            return;
+        }
+        *slot = texture;
+        doc.history.record("Render texture", oxy_history::Step::RenderTextures { piece: self.piece, previous });
+    }
+}
+
+fn texture_controls(ui: &mut egui::Ui, ed: &mut Editor, piece: u64) {
+    let Some(target) = ed.scene.get(piece) else { return };
+    let has_uvs = !target.mesh.uvs().is_empty();
+    let mut textures = target.render_textures.clone();
+    if !has_uvs && textures.is_empty() {
+        ui.small("UV textures require a mesh with UV coordinates.");
+        return;
+    }
+    let document = ed.documents[ed.active_document].id;
+    egui::CollapsingHeader::new("UV textures").show(ui, |ui| {
+        if !has_uvs {
+            ui.small("This mesh needs UVs for render textures.");
+        }
+        for slot in [TextureSlot::BaseColor, TextureSlot::MetallicRoughness] {
+            let texture = slot.get(&mut textures);
+            let request = TextureRequest { document, piece, slot };
+            ui.label(slot.label());
+            ui.horizontal_wrapped(|ui| {
+                let button = if texture.is_some() { "Replace…" } else { "Load…" };
+                if ui.add_enabled(has_uvs, egui::Button::new(button)).clicked() {
+                    ed.shot_preview.texture_requested = Some(request);
+                }
+                if let Some(texture) = texture {
+                    let [width, height] = texture.size;
+                    ui.small(format!("{width} × {height}"));
+                    if ui.button("Remove").clicked() {
+                        request.apply(ed, None);
+                    }
+                }
+            });
+        }
+        ui.small("PNG or JPEG, up to 2048 × 2048. Maps use CPU rendering.");
+        ui.small("Metallic-roughness maps use green for roughness and blue for metallic. Maps multiply the material sliders.");
+    });
+}
+
+impl Editor {
+    pub(crate) fn set_render_material(&mut self, piece: u64, value: RenderMaterial, new_edit: bool) {
+        let Some(target) = self.scene.get_mut(piece) else { return };
+        if !value.valid() || target.render_material == value {
+            return;
+        }
+        let previous = std::mem::replace(&mut target.render_material, value);
+        if new_edit {
+            self.history.record("Render material", oxy_history::Step::RenderMaterial { piece, previous });
+        }
+    }
+}
+
+pub(crate) fn material_controls(ui: &mut egui::Ui, ed: &mut Editor) {
+    let Some(piece) = ed.scene.try_active() else {
+        ui.label("Select a piece.");
+        return;
+    };
+    let id = piece.id;
+    let before = piece.render_material;
+    let mut value = before;
+    let glass = piece.material.as_deref().and_then(oxy_render::GlassMaterial::from_key);
+    ui.strong(&piece.name);
+    ui.add_enabled(
+        glass.is_some() || value.use_viewport_glass,
+        egui::Checkbox::new(&mut value.use_viewport_glass, "Use viewport glass"),
+    )
+    .on_disabled_hover_text("Choose Clear Glass or Frosted Glass for this piece to render transmission.");
+    if let Some(glass) = glass.filter(|_| value.use_viewport_glass) {
+        ui.small(format!("{} · CPU transmission", glass.label()));
+    } else {
+        ui.horizontal(|ui| {
+            ui.label("Base color");
+            ui.color_edit_button_srgb(&mut value.base_color);
+        });
+        ui.add(egui::Slider::new(&mut value.roughness, RenderMaterial::MIN_ROUGHNESS..=1.0).text("Roughness"));
+        ui.add(egui::Slider::new(&mut value.metallic, 0.0..=1.0).text("Metallic"));
+        ui.add(egui::Slider::new(&mut value.emission, 0.0..=RenderMaterial::MAX_EMISSION).text("Emission"))
+            .on_hover_text("Light emitted in the base color. Reflections and nearby surfaces can pick it up.");
+    }
+    if ui.add_enabled(value != RenderMaterial::default(), egui::Button::new("Reset material")).clicked() {
+        value = RenderMaterial::default();
+    }
+    let drag_id = ui.make_persistent_id("render_material_drag");
+    let gesture = ui.ctx().dragged_id();
+    if value != before {
+        // The first change records the pre-gesture value. Later slider
+        // updates share that step as long as the same gesture owns the edit.
+        let saved = ui.data(|data| data.get_temp::<(u64, egui::Id, RenderMaterial)>(drag_id));
+        let new_edit = gesture.is_none_or(|gesture| saved != Some((id, gesture, before)));
+        ed.set_render_material(id, value, new_edit);
+        if let Some(gesture) = gesture {
+            ui.data_mut(|data| data.insert_temp(drag_id, (id, gesture, value)));
+        }
+    }
+    if gesture.is_none() {
+        ui.data_mut(|data| data.remove::<(u64, egui::Id, RenderMaterial)>(drag_id));
+    }
+    if !value.use_viewport_glass || glass.is_none() {
+        texture_controls(ui, ed, id);
+    }
+    ui.small("Used by Presentation renders. Vertex paint multiplies the base color when enabled.");
+}
+
 pub(crate) fn final_controls(ui: &mut egui::Ui, ed: &mut Editor) {
     let document = ed.documents[ed.active_document].id;
     if let Some(run) = &ed.shot_preview.final_run {
@@ -745,6 +917,90 @@ mod tests {
         assert!(neutral.vertices.iter().all(|vertex| vertex.paint == Vec3::ONE));
     }
 
+    fn mapped_editor() -> Editor {
+        let mut ed = Editor::for_tests();
+        let piece = ed.scene.active_mut();
+        let mut mesh = oxy_mesh::primitives::icosphere(2, 1.0).to_data();
+        mesh.uv = vec![[glam::Vec2::splat(0.5); 3]; mesh.triangles.len()];
+        piece.replace_mesh(oxy_mesh::Mesh::from_data(mesh));
+        piece.render_material = RenderMaterial {
+            roughness: 0.3,
+            metallic: 0.45,
+            emission: 1.0,
+            base_color: [230, 220, 180],
+            ..Default::default()
+        };
+        piece.render_textures.metallic_roughness = Some(RenderTexture { size: [1, 1], rgb: [0, 127, 220].into() });
+        ed
+    }
+
+    #[test]
+    fn mapped_preview_matches_saved_render_without_source_file_and_updates_after_edits() {
+        let mut ed = mapped_editor();
+        let ctx = egui::Context::default();
+        ed.create_shot(false);
+        let mut shot = ed.viewing_shot().unwrap().clone();
+        shot.output = [36, 24];
+        ed.change_shot(shot.clone(), false);
+        let path = std::env::temp_dir().join(format!("presentation-map-{}.png", std::process::id()));
+        let png = crate::snapshot::encode_image(1, 1, &[0, 255, 0], crate::snapshot::Format::Png).unwrap();
+        std::fs::write(&path, png).unwrap();
+        let request =
+            TextureRequest { document: ed.active_doc().id, piece: ed.scene.active().id, slot: TextureSlot::BaseColor };
+        let texture = request.load(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        request.apply(&mut ed, Some(texture.clone()));
+        ed.undo_scene();
+        assert!(ed.scene.active().render_textures.base_color.is_none());
+        ed.redo_scene();
+        assert_eq!(ed.scene.active().render_textures.base_color.as_ref(), Some(&texture));
+        let key = shot_key(&ed, &shot);
+        let document = ed.active_doc().id;
+        ed.shot_preview.run = Some(Run::start(key, &mut ed, &ctx).unwrap());
+        let preview = wait_for(&mut ed, &ctx, document, RenderOutput::Preview);
+        assert!(preview.rgb().as_chunks::<3>().0.iter().any(|c| c[1] > 140 && c[0] < 10 && c[2] < 10));
+        let project = path.with_extension("oxb");
+        assert!(ed.save(&project));
+        let mut reopened = Editor::for_tests();
+        reopened.open(&project);
+        std::fs::remove_file(project).unwrap();
+        assert_eq!(piece_material(reopened.scene.active()), piece_material(ed.scene.active()));
+        reopened.shot_preview.final_samples = SAMPLES;
+        let saved = reopened.scene.cameras.shots[0].clone();
+        let id = reopened.active_doc().id;
+        reopened.shot_preview.final_run = Some(FinalRun::start(&mut reopened, &saved, &ctx).unwrap());
+        let image = wait_for(&mut reopened, &ctx, id, RenderOutput::Image);
+        assert_eq!(image.rgb(), preview.rgb());
+        request.apply(&mut ed, None);
+        tick(&ctx, &mut ed);
+        assert!(ed.shot_preview.run.is_none());
+        let key = shot_key(&ed, &shot);
+        ed.shot_preview.run = Some(Run::start(key, &mut ed, &ctx).unwrap());
+        let plain = wait_for(&mut ed, &ctx, document, RenderOutput::Preview);
+        assert_ne!(plain.rgb(), preview.rgb());
+        ed.set_render_material(request.piece, RenderMaterial::default(), true);
+        tick(&ctx, &mut ed);
+        assert!(ed.shot_preview.run.is_none());
+    }
+
+    #[test]
+    fn hidden_triangles_keep_the_original_uv_order_and_glass_is_opt_in() {
+        let mut ed = mapped_editor();
+        let piece = ed.scene.active_mut();
+        let mut data = piece.mesh.to_data();
+        data.uv[1] = [glam::Vec2::Y; 3];
+        piece.replace_mesh(oxy_mesh::Mesh::from_data(data));
+        let mut hidden = vec![false; piece.mesh.triangles.len()];
+        hidden[0] = true;
+        piece.mesh.set_hidden(hidden);
+        piece.material = Some(oxy_render::GlassMaterial::FROSTED.key());
+        assert_eq!(piece_material(piece).glass, None);
+        piece.render_material.use_viewport_glass = true;
+        assert_eq!(piece_material(piece).glass, Some(oxy_render::GlassMaterial::FROSTED));
+        let geometry = snapshot(&ed.scene, false, TraceLighting::default(), vec![]).unwrap();
+        assert_eq!(geometry.triangles[0].uv, Some([glam::Vec2::Y; 3]));
+    }
+
     #[test]
     fn radiance_export_preserves_values_above_white() {
         let data = encode_hdr([2, 1], &[[4.0, 2.0, 0.5], [0.3, 1.0, 0.2]]).unwrap();
@@ -761,6 +1017,7 @@ mod tests {
         source.visible = false;
         let id = source.id;
         let source_faces = source.mesh.triangle_count();
+        source.render_material.metallic = 0.83;
         let source_surface = piece_material(&source);
         let source_positions = source.mesh.positions.clone();
         ed.scene.pieces.push(source);

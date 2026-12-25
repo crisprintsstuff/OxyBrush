@@ -178,6 +178,8 @@ On a low-poly piece, use the Selection tile to pick Rectangle, Lasso, Circle, El
    - Switch shots or press Escape and return to Camera view. Check the camera is locked again and the sculpt view has stayed in place. Switching to split view should exit Camera view.
    - Pick focus on the sculpt, enable depth of field, set an aperture and choose Viewport lights. Render a CPU preview at 320 × 480. Adjust exposure and save the finished preview PNG. Set 32 samples and render a PNG at the same size. Compare decoded pixels, then save and reopen the project and check the camera settings.
    - Switch the output to 1920 × 1080. Compare framing with the smaller preview and try GPU preview. Check orthographic framing with Studio lights. Start a full render, cancel it and verify no partial image is offered. Repeat with HDR and save the result from the original tab.
+   - Select a UV-mapped piece and open **Materials > Render**. Load a base color PNG and a metallic-roughness JPEG. Set Metallic to 1 and try changing Roughness. Check that a material edit clears the preview. Render again, duplicate the piece, edit the copy, then undo and redo. Check the original keeps both maps.
+   - Save, move the source images away and reopen. Compare a 32-sample CPU preview with a full PNG at the same small size. Try GPU preview with maps and check CPU fallback. On a piece with viewport glass, toggle **Use viewport glass** and compare transmission with the opaque render.
 5. **Cloth Filter.** Change Gravity from zero to 0.07. The Gravity and resistance controls should stay in place as the first effect activates.
 
 ## 4.5.0 smoke test

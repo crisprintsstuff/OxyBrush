@@ -8086,6 +8086,8 @@ impl Editor {
                 multires,
                 material,
                 matcap_color: src.matcap_color,
+                render_material: src.render_material,
+                render_textures: src.render_textures.clone(),
                 fur_colors: src.fur_colors,
                 ..Piece::new(name.clone(), mesh)
             },
@@ -10810,6 +10812,8 @@ impl Editor {
                 let name = doc.scene.unique_name(&format!("{} fur bake", piece.name));
                 let mut baked = Piece::new(name, bake.mesh);
                 baked.material = piece.material.clone();
+                baked.render_material = piece.render_material;
+                baked.render_textures = piece.render_textures.clone();
                 baked.matcap_color = piece.matcap_color;
                 baked.symmetry_center = piece.symmetry_center;
                 baked.symmetry = piece.symmetry;
@@ -12578,6 +12582,28 @@ fn base_mesh(bytes: &[u8]) -> Mesh {
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    #[test]
+    fn presentation_material_edits_are_undoable_and_duplicates_are_independent() {
+        let mut ed = editor();
+        let piece = ed.scene.active().id;
+        let viewport_material = ed.scene.active().material.clone();
+        let initial = ed.scene.active().render_material;
+        let chrome = oxy_mesh::render_material::RenderMaterial { metallic: 1.0, roughness: 0.12, ..initial };
+        ed.set_render_material(piece, chrome, true);
+        ed.set_render_material(piece, oxy_mesh::render_material::RenderMaterial { roughness: 0.2, ..chrome }, false);
+        ed.undo_scene();
+        assert_eq!(ed.scene.active().render_material, initial);
+        ed.redo_scene();
+        assert_eq!(ed.scene.active().render_material.roughness, 0.2);
+        assert_eq!(ed.scene.active().material, viewport_material);
+        ed.duplicate_active(None);
+        assert_eq!(ed.scene.active().render_material.metallic, 1.0);
+        let copy = ed.scene.active().id;
+        ed.set_render_material(copy, initial, true);
+        assert_eq!(ed.scene.get(piece).unwrap().render_material.metallic, 1.0);
+        assert_eq!(ed.scene.active().render_material, initial);
+    }
+
     #[test]
     fn saved_camera_navigation_is_opt_in_per_shot_and_leaves_sculpting_alone() {
         let mut e = editor();
