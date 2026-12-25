@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="packaging/icons/oxybrush-128.png" width="96" alt="">
+  <img src="docs/images/atelier-banner.png" width="100%" alt="OxyBrush Atelier — a stylus tracing a glowing orange loop beside a dragon sculpt">
 </p>
 <h1 align="center">OxyBrush 6 Atelier</h1>
 <p align="center">Open-source 3D sculpting for Windows, macOS and Linux</p>
