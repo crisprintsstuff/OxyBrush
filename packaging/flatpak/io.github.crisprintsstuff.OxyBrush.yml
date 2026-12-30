@@ -14,11 +14,9 @@ runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 command: oxybrush
 finish-args:
-  # Display: Wayland and X11; GPU access for wgpu (Vulkan/GL). X11 is a
-  # full socket, not fallback-x11: on a Wayland desktop OxyBrush switches to
-  # X11 when a drawing tablet is connected, because pen pressure only
-  # reaches it there (winit has no Wayland tablet support), and
-  # fallback-x11 hides X11 whenever Wayland is available (#81).
+  # Keep X11 available alongside native Wayland for compositors without
+  # tablet-v2 and for explicit --x11 launches. fallback-x11 hides the
+  # socket whenever Wayland is available (#81).
   - --share=ipc
   - --socket=wayland
   - --socket=x11
