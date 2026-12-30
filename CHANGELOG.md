@@ -4,6 +4,10 @@ All notable changes to OxyBrush. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Linux drawing tablets.** OxyBrush now reads pen hover, pressure and side buttons directly on Wayland desktops with tablet-v2. When a tablet is detected and tablet-v2 is unavailable, OxyBrush still uses XWayland if available. X11 now applies pressure before the corresponding brush movement. Test the pressure range in **Preferences > Pen & tablet**.
+
 ## [6.0.0] - 2026-12-25
 
 **OxyBrush 6 Atelier** brings the optional Atelier workspace, vector displacement brushes, editable fur locks, text and SVG tools, dense mesh improvements and Presentation rendering to Stable. [Explore the release](docs/releases/v6.0.0.md)

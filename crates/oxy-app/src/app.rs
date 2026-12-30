@@ -2923,15 +2923,10 @@ impl ApplicationHandler for App {
             }
             WindowEvent::TouchpadPressure { pressure, .. } => {
                 let Some(pressure) = valid_pressure(*pressure) else { return };
-                if !self.editor.pen_seen {
-                    // Once per session, so a bug report's log shows whether
-                    // pen pressure reaches OxyBrush at all.
-                    log::info!("pen pressure is coming in (first reading {pressure:.3})");
-                }
+                self.editor.observe_pressure(pressure);
                 if self.touches.is_empty() {
                     self.editor.set_pointer_pressure(Some(pressure));
                 }
-                self.editor.pen_seen = true;
                 self.last_pressure = Some((Instant::now(), pressure));
                 redraw = true;
             }
@@ -2978,7 +2973,15 @@ impl ApplicationHandler for App {
                         ElementState::Pressed if over_egui && self.editor.press_counts_as_touch(since) => {
                             self.pen_press = self.editor.pointer.map(PenPress::new);
                         }
-                        ElementState::Released => self.pen_press = None,
+                        ElementState::Released => {
+                            self.pen_press = None;
+                            // A tablet and mouse share the Linux pointer. Do not
+                            // carry the last pen sample into a quick mouse click.
+                            #[cfg(target_os = "linux")]
+                            {
+                                self.last_pressure = None;
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -3003,8 +3006,8 @@ impl ApplicationHandler for App {
             WindowEvent::Touch(t) => {
                 let pos = Vec2::new(t.location.x as f32, t.location.y as f32);
                 let force_pressure = t.force.and_then(|f| valid_pressure(f.normalized() as f32));
-                if force_pressure.is_some() {
-                    self.editor.pen_seen = true;
+                if let Some(pressure) = force_pressure {
+                    self.editor.observe_pressure(pressure);
                 }
                 match t.phase {
                     TouchPhase::Started => {

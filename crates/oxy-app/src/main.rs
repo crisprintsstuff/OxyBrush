@@ -94,6 +94,29 @@ enum BackendChoice {
 }
 
 #[cfg(target_os = "linux")]
+fn linux_backend(
+    requested: BackendChoice,
+    has_wayland: bool,
+    has_x11: bool,
+    detect: impl FnOnce() -> Option<String>,
+    tablet_v2: impl FnOnce() -> bool,
+) -> BackendChoice {
+    if requested == BackendChoice::Auto
+        && has_wayland
+        && has_x11
+        && let Some(name) = detect()
+    {
+        if tablet_v2() {
+            log::info!("Detected {name}, using native Wayland tablet input");
+            return BackendChoice::Wayland;
+        }
+        log::info!("Detected {name} without Wayland tablet-v2, using X11/XWayland");
+        return BackendChoice::X11;
+    }
+    requested
+}
+
+#[cfg(target_os = "linux")]
 fn detect_linux_tablet() -> Option<String> {
     if let Ok(content) = std::fs::read_to_string("/proc/bus/input/devices") {
         for line in content.lines() {
@@ -156,7 +179,7 @@ fn main() {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: oxybrush [PROJECT.oxb|MESH.obj|MESH.stl]... [--layout standard|compact|touch] [--backend x11|wayland] [--x11] [--set KEY=VALUE]... [--screenshot OUT.png] [--demo] [--profile-navigation] [--open-keymap [mmb|right-drag|pen]] [--link MANIFEST]\n\nPROJECT.oxb opens the project (a .oxylink.json next to it marks a document from OxyCharacter, which File > Send back to OxyCharacter returns to); a mesh file is imported\n--backend selects windowing backend on Linux (x11 or wayland)\n--x11 shortcut for --backend x11 (recommended for drawing tablets / pens under Wayland)\n--set changes a setting for this start, e.g. --set shelf=bottom (keys as in settings.txt)\n--profile-navigation includes CPU frame times in Help > Copy performance report\n--open-keymap opens Settings > Keymap (add mmb for the middle-mouse preset)\n--link opens an *.oxylink.json link manifest in the running OxyBrush window, or starts one"
+                    "Usage: oxybrush [PROJECT.oxb|MESH.obj|MESH.stl]... [--layout standard|compact|touch] [--backend x11|wayland] [--x11] [--set KEY=VALUE]... [--screenshot OUT.png] [--demo] [--profile-navigation] [--open-keymap [mmb|right-drag|pen]] [--link MANIFEST]\n\nPROJECT.oxb opens the project (a .oxylink.json next to it marks a document from OxyCharacter, which File > Send back to OxyCharacter returns to); a mesh file is imported\n--backend selects windowing backend on Linux (x11 or wayland)\n--x11 shortcut for --backend x11 (fallback for compositors without tablet-v2)\n--set changes a setting for this start, e.g. --set shelf=bottom (keys as in settings.txt)\n--profile-navigation includes CPU frame times in Help > Copy performance report\n--open-keymap opens Settings > Keymap (add mmb for the middle-mouse preset)\n--link opens an *.oxylink.json link manifest in the running OxyBrush window, or starts one"
                 );
                 return;
             }
@@ -281,24 +304,13 @@ fn main() {
         let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         let has_x11 = std::env::var_os("DISPLAY").is_some();
 
-        let choice = match backend_choice {
-            BackendChoice::X11 => BackendChoice::X11,
-            BackendChoice::Wayland => BackendChoice::Wayland,
-            BackendChoice::Auto => {
-                if has_wayland && has_x11 {
-                    if let Some(tablet_name) = detect_linux_tablet() {
-                        log::info!(
-                            "Detected graphics tablet ({tablet_name}). Defaulting to X11/XWayland backend for full pen/tablet support."
-                        );
-                        BackendChoice::X11
-                    } else {
-                        BackendChoice::Auto
-                    }
-                } else {
-                    BackendChoice::Auto
-                }
-            }
-        };
+        let choice = linux_backend(
+            backend_choice,
+            has_wayland,
+            has_x11,
+            detect_linux_tablet,
+            winit::platform::wayland::tablet_v2_available,
+        );
 
         match choice {
             BackendChoice::X11 => {
@@ -337,5 +349,20 @@ fn main() {
     if let Err(e) = event_loop.run_app(&mut app) {
         log::error!("event loop failed: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn linux_backend_only_probes_tablet_support_when_choosing_between_displays() {
+    use BackendChoice::*;
+    let tablet = || Some("UGEE UE16".to_owned());
+    assert_eq!(linux_backend(Auto, true, true, tablet, || true), Wayland);
+    assert_eq!(linux_backend(Auto, true, true, tablet, || false), X11);
+    assert_eq!(linux_backend(Auto, true, true, || None, || unreachable!()), Auto);
+    for (requested, wayland, x11) in
+        [(Wayland, true, true), (X11, true, true), (Auto, false, true), (Auto, true, false)]
+    {
+        assert_eq!(linux_backend(requested, wayland, x11, || unreachable!(), || unreachable!()), requested);
     }
 }

@@ -49,6 +49,12 @@ first window. Files that arrive at launch, before there is a window, wait
 until the next `cleared` (before the event loop waits) finds one. The app's
 `Info.plist` declares the document types so Finder offers OxyBrush.
 
+**Wayland tablet-v2** (`src/platform_impl/linux/wayland/seat/`):
+winit 0.30 lacks native pen events. The patch tracks per-seat tablet tools
+and dispatches hover, tip, pressure and side buttons once per protocol frame.
+The app probes for tablet-v2 when choosing between Wayland and XWayland.
+Keep the frame tests in `crates/oxy-app/tests/linux_tablet.rs` in sync.
+
 **X11 tablet pressure** (`src/platform_impl/linux/x11/mod.rs` and
 `event_processor.rs`): winit reports a pen's XInput2 pressure valuator as an
 `AxisMotion` with the device's raw reading (0..=2047, 0..=8191 or 0..=65535,
@@ -58,7 +64,8 @@ most tablets pressure never took effect on Linux
 ([#81](https://github.com/crisprintsstuff/OxyBrush/issues/81)). The patch
 finds the valuator labelled "Abs Pressure" when a device is added, keeps its
 range, and reports its value as `TouchpadPressure` scaled to 0..=1, the same
-event the macOS patch uses.
+event the macOS patch uses. It delivers pressure before movement and reads
+tip-down samples when available.
 
 Drop this copy when OxyBrush moves to a winit release that reports pen buttons
 itself (winit 0.31 has pen input), lets the application veto Quit on macOS

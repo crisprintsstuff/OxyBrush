@@ -12,6 +12,16 @@ Testers with drawing tablets "can't scroll with their pens". On Linux, and usual
 
 On Windows with Windows Ink, winit already delivers the pen as touch, so panels scroll there. The changes below cover the other platforms and drivers.
 
+## Linux input
+
+When both displays are available and a tablet is detected at startup, prefer
+Wayland if the compositor advertises tablet-v2. Otherwise use XWayland.
+Explicit backend choices take priority. A native tablet frame delivers contact
+pressure and scaled coordinates before button changes. Hover moves the cursor
+without sending pressure. Leaving proximity releases held buttons. The two
+barrel buttons map to right and middle click. X11 uses the driver's mapping
+and applies the pressure in each XInput2 sample before moving the brush.
+
 ## Proposal
 
 A pen is recognised by its pressure: OxyBrush has seen a pressure reading within the last 1.5 s.
@@ -43,4 +53,4 @@ It's saved as `panel_drag_scroll`.
 
 ## Not verified
 
-These need real tablets to confirm: Wacom, Huion and XP-Pen, on Linux (X11/XWayland), macOS and Windows with and without Windows Ink. The logic is covered by unit tests, but no pen was used.
+These need real tablets to confirm: Wacom, Huion and XP-Pen, on Linux (native Wayland and X11/XWayland), macOS and Windows with and without Windows Ink. The logic is covered by unit tests, but no pen was used.
